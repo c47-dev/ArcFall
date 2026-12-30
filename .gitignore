@@ -1,0 +1,17 @@
+# Build artifacts & binaries
+/target/
+/arcfall.exe
+*.pdb
+
+# Models & local caches
+/models/
+*.safetensors
+*.stide
+*.bin
+*.gguf
+
+# Logs & runtime state
+requests.jsonl
+*.log
+.env
+.env.local

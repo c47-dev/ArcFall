@@ -1,0 +1,182 @@
+{
+  "model": "qwen4-35b-a3b",
+  "temperature": 0.6,
+  "results": [
+    {
+      "label": "10K",
+      "repeat": 1,
+      "target_tokens": 10240,
+      "prompt_tokens": 10230,
+      "cached_tokens": 0,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "ttft_s": 2.7,
+      "prefill_tok_s": 3784.5,
+      "decode_tok_s": 90.71,
+      "total_s": 5.51,
+      "tide": {
+        "vram_hit_rate_pct": 77.38060392973568,
+        "skipped_weight_pct": 3.77,
+        "skipped_expert_routes": 149924,
+        "rescues_per_tok": 2402.87,
+        "disk_reads": 0,
+        "prefill_pageable_slabs": null,
+        "prefill_pageable_dma_batches": null,
+        "prefill_pinned_slabs": null,
+        "prefill_pinned_dma_batches": null
+      },
+      "engine_stats": {},
+      "spec_stats": {
+        "draft_ms": 3.769149999999999,
+        "rollback_ms": 0.03203145161290321,
+        "spec_steps": 124,
+        "tokens_per_step": 2.032258064516129,
+        "verify_ms": 17.709954032258068
+      },
+      "vram_pressure": {
+        "baseline_pool_slots": 3251,
+        "budget_mib": 14066,
+        "current_pool_slots": 3251,
+        "enabled": true,
+        "regrows": 0,
+        "shrinks": 0,
+        "usage_mib": 12244,
+        "yielded_slots": 0
+      },
+      "output_sha256": "07d220d36627c4cee7a0e716c4066ee26eea67c7926edcaff6bb12ca696c9ae0",
+      "preview": "The log archive is unrelated to the question, so I'll answer directly.\n\nMixture-of-Experts (MoE) models paired with hybrid linear and sparse attention unlock high inference throughput on consumer GPUs by attacking the two dominant bottlenecks on that hardware: memory capacity and memory bandwidth.\n\nThe core idea is sparsity. A standard dense model activates every parameter for every token, forcing the GPU to hold and move a large weight set through a limited memory bus. MoE replaces each feed-fo"
+    },
+    {
+      "label": "100K",
+      "repeat": 1,
+      "target_tokens": 102400,
+      "prompt_tokens": 101898,
+      "cached_tokens": 0,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "ttft_s": 27.17,
+      "prefill_tok_s": 3750,
+      "decode_tok_s": 92.11,
+      "total_s": 29.94,
+      "tide": {
+        "vram_hit_rate_pct": 80.1372728663232,
+        "skipped_weight_pct": 3.16,
+        "skipped_expert_routes": 1166806,
+        "rescues_per_tok": 20474.9,
+        "disk_reads": 0,
+        "prefill_pageable_slabs": null,
+        "prefill_pageable_dma_batches": null,
+        "prefill_pinned_slabs": null,
+        "prefill_pinned_dma_batches": null
+      },
+      "engine_stats": {},
+      "spec_stats": {
+        "draft_ms": 3.8198895522388057,
+        "rollback_ms": 0.03388059701492536,
+        "spec_steps": 134,
+        "tokens_per_step": 1.8880597014925373,
+        "verify_ms": 15.582579104477608
+      },
+      "vram_pressure": {
+        "baseline_pool_slots": 3251,
+        "budget_mib": 14038,
+        "current_pool_slots": 3251,
+        "enabled": true,
+        "regrows": 0,
+        "shrinks": 0,
+        "usage_mib": 12244,
+        "yielded_slots": 0
+      },
+      "output_sha256": "dd49ff53e8206596de71c382dbc69cca56e4acead5d0f5040be4b46faf4bcd77",
+      "preview": "Mixture-of-Experts architectures have become increasingly viable for deployment on consumer-grade GPUs due to their ability to decouple total model capacity from active computational cost during inference. By routing inputs through a sparse subset of expert networks rather than activating the entire model, MoE systems drastically reduce the floating-point operations required per token, enabling higher throughput even on memory-constrained hardware. When combined with hybrid attention mechanisms "
+    },
+    {
+      "label": "150K",
+      "repeat": 1,
+      "target_tokens": 153600,
+      "prompt_tokens": 153213,
+      "cached_tokens": 0,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "ttft_s": 41.86,
+      "prefill_tok_s": 3660,
+      "decode_tok_s": 94.36,
+      "total_s": 44.56,
+      "tide": {
+        "vram_hit_rate_pct": 79.05964766182726,
+        "skipped_weight_pct": 3.35,
+        "skipped_expert_routes": 1842273,
+        "rescues_per_tok": 34530.45,
+        "disk_reads": 0,
+        "prefill_pageable_slabs": null,
+        "prefill_pageable_dma_batches": null,
+        "prefill_pinned_slabs": null,
+        "prefill_pinned_dma_batches": null
+      },
+      "engine_stats": {},
+      "spec_stats": {
+        "draft_ms": 3.8700308270676693,
+        "rollback_ms": 0.03224511278195489,
+        "spec_steps": 133,
+        "tokens_per_step": 1.9172932330827068,
+        "verify_ms": 15.345970676691739
+      },
+      "vram_pressure": {
+        "baseline_pool_slots": 3251,
+        "budget_mib": 14039,
+        "current_pool_slots": 3251,
+        "enabled": true,
+        "regrows": 0,
+        "shrinks": 0,
+        "usage_mib": 12244,
+        "yielded_slots": 0
+      },
+      "output_sha256": "b916477737506c985a787e715281eb533cd3a2ebb9517e9ec3fcca0e915badeb",
+      "preview": "Mixture-of-Experts (MoE) architectures achieve high throughput on consumer GPUs by exploiting the inherent sparsity of expert activation to decouple total model capacity from per-token compute requirements. In a standard dense transformer, every parameter participates in every forward pass, saturating memory bandwidth. MoE models circumvent this by routing each token through a gating network to only a small subset of specialized feed-forward \"expert\" networks, drastically reducing the floating-p"
+    },
+    {
+      "label": "200K",
+      "repeat": 1,
+      "target_tokens": 204800,
+      "prompt_tokens": 204328,
+      "cached_tokens": 0,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "ttft_s": 57.64,
+      "prefill_tok_s": 3544.9,
+      "decode_tok_s": 93.65,
+      "total_s": 60.36,
+      "tide": {
+        "vram_hit_rate_pct": 77.4449192027904,
+        "skipped_weight_pct": 3.56,
+        "skipped_expert_routes": 2584161,
+        "rescues_per_tok": 52995.29,
+        "disk_reads": 0,
+        "prefill_pageable_slabs": null,
+        "prefill_pageable_dma_batches": null,
+        "prefill_pinned_slabs": null,
+        "prefill_pinned_dma_batches": null
+      },
+      "engine_stats": {},
+      "spec_stats": {
+        "draft_ms": 4.216661599999999,
+        "rollback_ms": 0.036920800000000024,
+        "spec_steps": 125,
+        "tokens_per_step": 1.976,
+        "verify_ms": 15.595038399999995
+      },
+      "vram_pressure": {
+        "baseline_pool_slots": 3251,
+        "budget_mib": 13976,
+        "current_pool_slots": 3251,
+        "enabled": true,
+        "regrows": 0,
+        "shrinks": 0,
+        "usage_mib": 12244,
+        "yielded_slots": 0
+      },
+      "output_sha256": "0e4fd8accab13a376bafc14c8c85ed1c8d65cb820d07de4fa415aab9460b6410",
+      "preview": "The central challenge in deploying Mixture-of-Experts models on consumer GPUs is not simply computational throughput but the efficient management of sparse activation patterns across limited VRAM. Hybrid architectures combining linear attention with selective expert routing address this by reducing the memory bandwidth bottleneck that typically constrains inference on hardware with constrained memory buses.\n\nLinear attention mechanisms replace the quadratic complexity of standard self-attention "
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "model": "qwen4-35b-a3b-ud-q4_k_xl",
+  "temp": 0.6,
+  "results": [
+    {
+      "label": "10K",
+      "target_tokens": 10240,
+      "prompt_tokens": 10044,
+      "cached_tokens": 0,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "ttft_s": 5.21,
+      "prefill_tok_s": 1926.7,
+      "decode_tok_s": 86.2,
+      "total_s": 8.17,
+      "engine_timings": {
+        "cache_n": 0,
+        "prompt_n": 10044,
+        "prompt_ms": 5179.5,
+        "prompt_per_token_ms": 0.516,
+        "prompt_per_second": 1939.2,
+        "predicted_n": 256,
+        "predicted_ms": 2975.8,
+        "predicted_per_token_ms": 11.624,
+        "predicted_per_second": 86,
+        "draft_n": 196,
+        "draft_n_accepted": 115
+      },
+      "preview": "Mixture-of-Experts architectures have become a practical pathway to high-throughput inference on consumer-grade GPUs by exploiting two complementary insights: that not all parameters need to be active for any given token, and that attention mechanisms can be decomposed into components with fundamentally different memory-compute profiles.\n\nThe MoE paradigm replaces a single monolithic feed-forward network with multiple expert subnetworks and a lightweight gating function. For each input token, th"
+    },
+    {
+      "label": "100K",
+      "target_tokens": 102400,
+      "prompt_tokens": 101707,
+      "cached_tokens": 0,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "ttft_s": 45.9,
+      "prefill_tok_s": 2216,
+      "decode_tok_s": 112.26,
+      "total_s": 48.17,
+      "engine_timings": {
+        "cache_n": 0,
+        "prompt_n": 101707,
+        "prompt_ms": 45828.7,
+        "prompt_per_token_ms": 0.451,
+        "prompt_per_second": 2219.3,
+        "predicted_n": 256,
+        "predicted_ms": 2288.9,
+        "predicted_per_token_ms": 8.941,
+        "predicted_per_second": 111.8,
+        "draft_n": 187,
+        "draft_n_accepted": 106
+      },
+      "preview": "Mixture-of-Experts architectures achieve remarkable throughput on consumer-grade GPUs by exploiting a fundamental insight: not every token requires the full capacity of the network. By partitioning feed-forward layers into numerous specialized expert subnetworks and activating only a small subset per token through learned gating functions, MoE models dramatically reduce the floating-point operations per forward pass without proportionally sacrificing representational quality. On consumer hardwar"
+    }
+  ]
+}

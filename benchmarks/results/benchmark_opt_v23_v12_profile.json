@@ -1,0 +1,161 @@
+{
+  "model": "qwen4-35b-a3b",
+  "results": [
+    {
+      "label": "10K",
+      "target_tokens": 10240,
+      "prompt_tokens": 10230,
+      "cached_tokens": 0,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "ttft_s": 2.84,
+      "prefill_tok_s": 3602.7,
+      "decode_tok_s": 89.33,
+      "total_s": 5.69,
+      "tide": {
+        "vram_hit_rate_pct": 80.27233706205809,
+        "skipped_weight_pct": 3.38,
+        "skipped_expert_routes": 132888,
+        "decode_cached_slabs": 0,
+        "rescues_per_tok": 2074.26,
+        "disk_reads": 0
+      },
+      "engine_stats": {},
+      "spec_stats": {
+        "draft_ms": 3.7045592592592578,
+        "spec_steps": 108,
+        "tokens_per_step": 2.2222222222222223,
+        "verify_ms": 19.71778796296296
+      },
+      "vram_pressure": {
+        "baseline_pool_slots": 3251,
+        "budget_mib": 12558,
+        "current_pool_slots": 3251,
+        "enabled": true,
+        "regrows": 0,
+        "shrinks": 0,
+        "usage_mib": 11880,
+        "yielded_slots": 0
+      },
+      "output_sha256": "59830f6f5c3503e8bb0e52fb614078c65bff464ad19a40a727cd41e4e8269c69",
+      "preview": "Thinking Process:\nThe user wants an essay about MoE models with hybrid linear and sparse attention on consumer GPUs, ignoring the log data. They explicitly said to ignore the log archive above. Based on the context, they want a technical essay of around 300 words explaining the throughput benefits of this architecture.\n\nSince the user is writing in Chinese, I should respond in Chinese. Let me write a clear technical essay explaining how MoE models with hybrid linear and sparse attention achieve "
+    },
+    {
+      "label": "100K",
+      "target_tokens": 102400,
+      "prompt_tokens": 101898,
+      "cached_tokens": 0,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "ttft_s": 26.94,
+      "prefill_tok_s": 3782.6,
+      "decode_tok_s": 90.25,
+      "total_s": 29.76,
+      "tide": {
+        "vram_hit_rate_pct": 82.91932339413154,
+        "skipped_weight_pct": 2.85,
+        "skipped_expert_routes": 1050349,
+        "decode_cached_slabs": 0,
+        "rescues_per_tok": 17381.16,
+        "disk_reads": 0
+      },
+      "engine_stats": {},
+      "spec_stats": {
+        "draft_ms": 3.7893858333333337,
+        "spec_steps": 120,
+        "tokens_per_step": 2.05,
+        "verify_ms": 17.442771666666662
+      },
+      "vram_pressure": {
+        "baseline_pool_slots": 3251,
+        "budget_mib": 12557,
+        "current_pool_slots": 3251,
+        "enabled": true,
+        "regrows": 0,
+        "shrinks": 0,
+        "usage_mib": 11880,
+        "yielded_slots": 0
+      },
+      "output_sha256": "2fa14a4dd0e6e21f5dfb7ff95b87c66f2aa7dcc263238d5f54bd2bcf096f6473",
+      "preview": "Essay on Mixture-of-Experts with Hybrid Attention on Consumer GPUs\n\nMixture-of-Experts (MoE) architectures paired with hybrid linear and sparse attention mechanisms address a fundamental constraint of consumer-grade hardware: the gap between memory bandwidth and compute capacity. These models achieve high throughput on consumer GPUs by exploiting sparsity at both the expert and attention levels, ensuring that the limited VRAM and memory bandwidth typical of consumer cards are not wasted on inact"
+    },
+    {
+      "label": "150K",
+      "target_tokens": 153600,
+      "prompt_tokens": 153213,
+      "cached_tokens": 0,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "ttft_s": 41.76,
+      "prefill_tok_s": 3668.5,
+      "decode_tok_s": 91,
+      "total_s": 44.57,
+      "tide": {
+        "vram_hit_rate_pct": 82.14401722196885,
+        "skipped_weight_pct": 2.94,
+        "skipped_expert_routes": 1613262,
+        "decode_cached_slabs": 0,
+        "rescues_per_tok": 29065.21,
+        "disk_reads": 0
+      },
+      "engine_stats": {},
+      "spec_stats": {
+        "draft_ms": 3.8076475000000003,
+        "spec_steps": 120,
+        "tokens_per_step": 2.125,
+        "verify_ms": 18.35512333333333
+      },
+      "vram_pressure": {
+        "baseline_pool_slots": 3251,
+        "budget_mib": 12558,
+        "current_pool_slots": 3251,
+        "enabled": true,
+        "regrows": 0,
+        "shrinks": 0,
+        "usage_mib": 11880,
+        "yielded_slots": 0
+      },
+      "output_sha256": "a2fbd793ad30d59ad53a042254e2f560121f229fa655c9e281388ab6179e4267",
+      "preview": "The user wants me to ignore the log archive (the 2500+ entries of system telemetry) and write a ~300-word technical essay about Mixture-of-Experts models with hybrid linear and sparse attention on consumer GPUs. I should not engage with the log data at all. Let me write a coherent, technically grounded essay covering the key architectural and systems concepts.\n\nKey topics to cover:\n- MoE: sparse expert activation, routing, reduced FLOPs per token\n- Hybrid linear + sparse attention: combining lin"
+    },
+    {
+      "label": "200K",
+      "target_tokens": 204800,
+      "prompt_tokens": 204328,
+      "cached_tokens": 0,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "ttft_s": 57.9,
+      "prefill_tok_s": 3529.2,
+      "decode_tok_s": 95.11,
+      "total_s": 60.58,
+      "tide": {
+        "vram_hit_rate_pct": 81.1364972852253,
+        "skipped_weight_pct": 3.05,
+        "skipped_expert_routes": 2223760,
+        "decode_cached_slabs": 0,
+        "rescues_per_tok": 42923.29,
+        "disk_reads": 0
+      },
+      "engine_stats": {},
+      "spec_stats": {
+        "draft_ms": 3.8359102564102576,
+        "spec_steps": 117,
+        "tokens_per_step": 2.1709401709401708,
+        "verify_ms": 17.779806837606838
+      },
+      "vram_pressure": {
+        "baseline_pool_slots": 3251,
+        "budget_mib": 12560,
+        "current_pool_slots": 3251,
+        "enabled": true,
+        "regrows": 0,
+        "shrinks": 0,
+        "usage_mib": 11880,
+        "yielded_slots": 0
+      },
+      "output_sha256": "37bf49f29619b127edc7243f0eaede5e4a14064c99d16eb310903ffd7f4f7360",
+      "preview": "The user is asking me to write about Mixture-of-Experts models with hybrid linear and sparse attention on consumer GPUs. The log archive is completely unrelated to this topic - it's a bunch of system telemetry entries about NVMe, PCIe, cache, etc. The user explicitly says \"Ignore the log archive above.\"\n\nSo I need to write a technical essay about MoE models with hybrid linear/sparse attention achieving high throughput on consumer GPUs. This is a legitimate technical question about ML infrastruct"
+    }
+  ]
+}

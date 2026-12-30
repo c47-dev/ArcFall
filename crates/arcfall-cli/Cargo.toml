@@ -1,0 +1,20 @@
+[package]
+name = "arcfall-cli"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[[bin]]
+name = "arcfall"
+path = "src/main.rs"
+
+[dependencies]
+arcfall-core = { path = "../arcfall-core" }
+arcfall-io = { path = "../arcfall-io" }
+arcfall-tide = { path = "../arcfall-tide" }
+arcfall-qwen4 = { path = "../arcfall-qwen4" }
+arcfall-backend-hip = { path = "../arcfall-backend-hip" }
+serde.workspace = true
+serde_json.workspace = true
+png = "0.18"
+zune-jpeg = "0.4"

@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/arcfall-core",
+    "crates/arcfall-io",
+    "crates/arcfall-tide",
+    "crates/arcfall-backend-hip",
+    "crates/arcfall-qwen4",
+    "crates/arcfall-cli",
+]
+
+[workspace.package]
+version = "1.1.0"
+edition = "2021"
+license-file = "LICENSE"
+
+[workspace.dependencies]
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libloading = "0.8"

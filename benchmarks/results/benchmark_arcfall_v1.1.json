@@ -1,0 +1,182 @@
+{
+  "model": "qwen4-35b-a3b",
+  "temperature": 0.6,
+  "results": [
+    {
+      "label": "10K",
+      "repeat": 1,
+      "target_tokens": 10240,
+      "prompt_tokens": 10230,
+      "cached_tokens": 0,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "ttft_s": 2.44,
+      "prefill_tok_s": 4186.4,
+      "decode_tok_s": 104.52,
+      "total_s": 4.88,
+      "tide": {
+        "vram_hit_rate_pct": 82.34932805830839,
+        "skipped_weight_pct": 2.53,
+        "skipped_expert_routes": 101887,
+        "rescues_per_tok": 1933.46,
+        "disk_reads": 0,
+        "prefill_pageable_slabs": null,
+        "prefill_pageable_dma_batches": null,
+        "prefill_pinned_slabs": null,
+        "prefill_pinned_dma_batches": null
+      },
+      "engine_stats": {},
+      "spec_stats": {
+        "draft_ms": 2.9163341880341878,
+        "rollback_ms": 0.030631623931623945,
+        "spec_steps": 117,
+        "tokens_per_step": 2.111111111111111,
+        "verify_ms": 14.923818803418806
+      },
+      "vram_pressure": {
+        "baseline_pool_slots": 3724,
+        "budget_mib": 13917,
+        "current_pool_slots": 3724,
+        "enabled": true,
+        "regrows": 0,
+        "shrinks": 0,
+        "usage_mib": 13377,
+        "yielded_slots": 0
+      },
+      "output_sha256": "a7b52730cf15ae560cd47be80c9140d39403f66461dbdaa9ab8b056e084e728d",
+      "preview": "Mixture-of-Experts models paired with hybrid linear and sparse attention represent a significant architectural convergence designed to maximize inference efficiency on memory-constrained consumer hardware. To understand how this synergy achieves high throughput, one must look at how these components decouple model capacity from active computation while simultaneously managing the memory bottlenecks inherent to transformer architectures.\n\nAt the core of this efficiency is the Mixture-of-Experts ("
+    },
+    {
+      "label": "100K",
+      "repeat": 1,
+      "target_tokens": 102400,
+      "prompt_tokens": 101898,
+      "cached_tokens": 0,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "ttft_s": 24.14,
+      "prefill_tok_s": 4221.7,
+      "decode_tok_s": 113.62,
+      "total_s": 26.38,
+      "tide": {
+        "vram_hit_rate_pct": 75.66059224408575,
+        "skipped_weight_pct": 2.9,
+        "skipped_expert_routes": 1059389,
+        "rescues_per_tok": 27861.81,
+        "disk_reads": 0,
+        "prefill_pageable_slabs": null,
+        "prefill_pageable_dma_batches": null,
+        "prefill_pinned_slabs": null,
+        "prefill_pinned_dma_batches": null
+      },
+      "engine_stats": {},
+      "spec_stats": {
+        "draft_ms": 3.0025983739837394,
+        "rollback_ms": 0.03732845528455286,
+        "spec_steps": 123,
+        "tokens_per_step": 2.008130081300813,
+        "verify_ms": 13.58588617886179
+      },
+      "vram_pressure": {
+        "baseline_pool_slots": 3724,
+        "budget_mib": 13921,
+        "current_pool_slots": 3724,
+        "enabled": true,
+        "regrows": 0,
+        "shrinks": 0,
+        "usage_mib": 13377,
+        "yielded_slots": 0
+      },
+      "output_sha256": "29cf5b50a1187fdfcce11b4cd614390000744eda76374e41af6e9c26eaf2231a",
+      "preview": "Mixture-of-Experts (MoE) architectures paired with hybrid linear and sparse attention represent a convergence of two complementary strategies for maximizing throughput on consumer-grade GPUs, where memory bandwidth and VRAM capacity are the primary constraints rather than raw compute.\n\nAt the core of this efficiency is the MoE routing mechanism, which activates only a subset of expert subnetworks for any given token. Instead of processing every input through the full parameter space of a dense m"
+    },
+    {
+      "label": "150K",
+      "repeat": 1,
+      "target_tokens": 153600,
+      "prompt_tokens": 153213,
+      "cached_tokens": 0,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "ttft_s": 37.21,
+      "prefill_tok_s": 4117.4,
+      "decode_tok_s": 107.89,
+      "total_s": 39.57,
+      "tide": {
+        "vram_hit_rate_pct": 70.69816956496035,
+        "skipped_weight_pct": 3.65,
+        "skipped_expert_routes": 1982338,
+        "rescues_per_tok": 55521.58,
+        "disk_reads": 0,
+        "prefill_pageable_slabs": null,
+        "prefill_pageable_dma_batches": null,
+        "prefill_pinned_slabs": null,
+        "prefill_pinned_dma_batches": null
+      },
+      "engine_stats": {},
+      "spec_stats": {
+        "draft_ms": 3.0828401515151507,
+        "rollback_ms": 0.02996969696969697,
+        "spec_steps": 132,
+        "tokens_per_step": 1.9090909090909092,
+        "verify_ms": 13.54070757575758
+      },
+      "vram_pressure": {
+        "baseline_pool_slots": 3724,
+        "budget_mib": 13905,
+        "current_pool_slots": 3724,
+        "enabled": true,
+        "regrows": 0,
+        "shrinks": 0,
+        "usage_mib": 13377,
+        "yielded_slots": 0
+      },
+      "output_sha256": "f0c8187373f727476fe6ca6460d05888e221755e7f66feb718e87384391bd357",
+      "preview": "# Hybrid Attention and Mixture-of-Experts on Consumer GPUs\n\nMixture-of-Experts (MoE) architectures paired with hybrid attention mechanisms represent a pragmatic approach to maximizing throughput on memory-constrained consumer GPUs. The core insight is that not all tokens require the same computational budget, and not all attention operations benefit from full quadratic scaling. By combining these two strategies, system designers can exploit the heterogeneous compute and memory profiles typical o"
+    },
+    {
+      "label": "200K",
+      "repeat": 1,
+      "target_tokens": 204800,
+      "prompt_tokens": 204328,
+      "cached_tokens": 0,
+      "completion_tokens": 256,
+      "finish_reason": "length",
+      "ttft_s": 50.99,
+      "prefill_tok_s": 4007.6,
+      "decode_tok_s": 113.5,
+      "total_s": 53.23,
+      "tide": {
+        "vram_hit_rate_pct": 67.81516319532153,
+        "skipped_weight_pct": 4.17,
+        "skipped_expert_routes": 2995926,
+        "rescues_per_tok": 80254.48,
+        "disk_reads": 0,
+        "prefill_pageable_slabs": null,
+        "prefill_pageable_dma_batches": null,
+        "prefill_pinned_slabs": null,
+        "prefill_pinned_dma_batches": null
+      },
+      "engine_stats": {},
+      "spec_stats": {
+        "draft_ms": 3.1653203252032514,
+        "rollback_ms": 0.02959349593495935,
+        "spec_steps": 123,
+        "tokens_per_step": 2.032520325203252,
+        "verify_ms": 13.857414634146343
+      },
+      "vram_pressure": {
+        "baseline_pool_slots": 3724,
+        "budget_mib": 13905,
+        "current_pool_slots": 3724,
+        "enabled": true,
+        "regrows": 0,
+        "shrinks": 0,
+        "usage_mib": 13377,
+        "yielded_slots": 0
+      },
+      "output_sha256": "bbb2ed58d1eec06820a39d68ab215d505c240f83bf7244a65eb5a77abd583fb9",
+      "preview": "# Mixture-of-Experts and Hybrid Attention for Consumer GPU Inference\n\nMixture-of-Experts (MoE) architectures paired with hybrid attention mechanisms have emerged as a practical strategy for maximizing throughput on consumer-grade GPUs, where memory bandwidth and VRAM capacity impose hard constraints on model deployment. The core insight is that not every token requires the full computational capacity of a large model, and not every attention operation requires the quadratic cost of dense full-at"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+[package]
+name = "arcfall-backend-hip"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[dependencies]
+arcfall-core = { path = "../arcfall-core" }
+libloading.workspace = true

@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qwen4 Request Log</title>
+<style>
+  :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: Canvas; color: CanvasText; }
+  main { width: min(100%, 1340px); margin: auto; padding: clamp(16px, 4vw, 54px); }
+  header, footer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  h1 { flex: 1; font-size: clamp(1.6rem, 4vw, 2.4rem); margin: 0; }
+  button { font: inherit; color: inherit; background: transparent; border: 1px solid GrayText;
+    border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(153px, 1fr)); gap: 12px; margin: 22px 0; }
+  dl div, .scroll { border: 1px solid color-mix(in srgb, CanvasText 20%, Canvas); border-radius: 8px; }
+  dl div { padding: 12px 16px; }
+  dd { margin: 4px 0 0; font-size: 1.6rem; font-variant-numeric: tabular-nums; }
+  .scroll { overflow: auto; }
+  table { width: 100%; border-collapse: collapse; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  th, td { padding: 10px 12px; text-align: left; }
+  thead { background: color-mix(in srgb, CanvasText 6%, Canvas); }
+  tbody tr { border-top: 1px solid color-mix(in srgb, CanvasText 12%, Canvas); }
+  .number { text-align: right; }
+  footer { justify-content: flex-end; margin-top: 14px; }
+  #range { margin-right: auto; }
+  #notice { color: light-dark(#9b310b, #ffae8d); }
+</style>
+<main>
+  <header>
+    <h1>Qwen4 Request Log</h1>
+    <button id="latest" type="button">Refresh latest</button>
+  </header>
+  <dl>
+    <div><dt>Inference requests</dt><dd id="requests">—</dd></div>
+    <div><dt>Prefix cache hits</dt><dd id="hits">—</dd></div>
+    <div><dt>Prefix cache hit rate</dt><dd id="hit-rate">—</dd></div>
+    <div><dt>Cached input tokens</dt><dd id="cached">—</dd></div>
+  </dl>
+  <p id="notice" role="status" hidden></p>
+  <div class="scroll" tabindex="0" role="region" aria-label="Request history">
+    <table aria-label="Request history">
+      <thead><tr>
+        <th>Received (local)</th><th>Endpoint</th><th>Status</th>
+        <th class="number">Process (ms)</th><th class="number">Input tokens</th>
+        <th class="number">Output tokens</th><th class="number">Prefill (tok/s)</th>
+        <th class="number">Decode (tok/s)</th><th>Prefix cache</th>
+        <th class="number">Cached tokens</th>
+      </tr></thead>
+      <tbody id="entries"><tr><td colspan="10">Loading requests…</td></tr></tbody>
+    </table>
+  </div>
+  <footer>
+    <span id="range"></span>
+    <button id="newer" type="button" disabled>Newer</button>
+    <button id="older" type="button" disabled>Older</button>
+  </footer>
+</main>
+<script>
+  const byId = (id) => document.getElementById(id);
+  const localTime = new Intl.DateTimeFormat(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit',
+    minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3
+  });
+  const integer = new Intl.NumberFormat();
+  const decimal = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+  const metric = (n, formatter = integer) => n == null ? '—' : formatter.format(n);
+  let page = 0;
+  let cursors = [null];
+  let next = null;
+  let busy = false;
+
+  function updateControls() {
+    byId('latest').disabled = busy;
+    byId('newer').disabled = busy || page === 0;
+    byId('older').disabled = busy || next == null;
+  }
+
+  function render(data, cursor) {
+    const totals = data.totals;
+    const lookups = totals.prefix_hits + totals.prefix_misses;
+    byId('requests').textContent = metric(totals.inference_requests);
+    byId('hits').textContent = metric(totals.prefix_hits);
+    byId('hit-rate').textContent = lookups ? metric(100 * totals.prefix_hits / lookups, decimal) + '%' : '—';
+    byId('cached').textContent = metric(totals.cached_tokens);
+
+    const rows = data.entries.map((entry) => {
+      const tr = document.createElement('tr');
+      const values = [
+        localTime.format(new Date(entry.timestamp_ms)), entry.endpoint, entry.status,
+        metric(entry.process_ms, decimal), metric(entry.input_tokens), metric(entry.output_tokens),
+        metric(entry.prefill_tps, decimal), metric(entry.decode_tps, decimal),
+        entry.prefix_cache ?? '—', metric(entry.cached_tokens)
+      ];
+      values.forEach((value, index) => {
+        const td = tr.insertCell();
+        td.textContent = value;
+        if (index >= 3 && index !== 8) td.className = 'number';
+      });
+      return tr;
+    });
+    if (rows.length === 0) {
+      const tr = document.createElement('tr');
+      const td = tr.insertCell();
+      td.colSpan = 10;
+      td.textContent = 'No requests recorded yet.';
+      rows.push(tr);
+    }
+    byId('entries').replaceChildren(...rows);
+    const end = cursor ?? data.total;
+    byId('range').textContent = end
+      ? `${metric(end - data.entries.length + 1)}–${metric(end)} of ${metric(data.total)}`
+      : '0 requests';
+  }
+
+  async function load(target, cursor) {
+    if (busy) return;
+    busy = true;
+    updateControls();
+    const notice = byId('notice');
+    try {
+      const response = await fetch('/v1/request-logs' + (cursor == null ? '' : '?before=' + cursor),
+        { cache: 'no-store' });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      render(data, cursor);
+      notice.textContent = data.write_failed ? 'Some requests could not be saved to disk.' : '';
+      notice.hidden = !data.write_failed;
+      if (target === 0) cursors = [null];
+      cursors[target] = cursor;
+      page = target;
+      next = data.next_before;
+    } catch (error) {
+      notice.textContent = 'Could not load request history. ' + error.message;
+      notice.hidden = false;
+    } finally {
+      busy = false;
+      updateControls();
+    }
+  }
+
+  byId('latest').addEventListener('click', () => load(0, null));
+  byId('newer').addEventListener('click', () => load(page - 1, cursors[page - 1]));
+  byId('older').addEventListener('click', () => load(page + 1, next));
+  load(0, null);
+  setInterval(() => { if (page === 0) load(0, null); }, 5000);
+</script>
+</html>
