@@ -16,7 +16,7 @@ pub fn f32_to_bf16(v: f32) -> u16 {
     (bits.wrapping_add(round) >> 16) as u16
 }
 
-/// Exact OCP FP8 E4M3FN decode (matches `arcfall_backend_hip` & `smalltide_backend_cpu`).
+/// Exact OCP FP8 E4M3FN decode (matches `arcfall_backend_hip` & `arcfall_backend_cpu`).
 #[inline]
 pub fn decode_fp8_e4m3fn(b: u8) -> f32 {
     let sign = ((b as u32) & 0x80) << 24;

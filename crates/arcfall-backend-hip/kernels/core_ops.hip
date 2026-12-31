@@ -1,4 +1,4 @@
-// SmallTide RDNA 4 (gfx1201) HIP Kernels
+// ArcFall RDNA 4 (gfx1201) HIP Kernels
 // Compiled offline via: hipcc --genco --offload-arch=gfx1201 -O3
 // Loaded dynamically at runtime through amdhip64_7.dll (hipModuleLoadData).
 
@@ -150,7 +150,7 @@ __device__ __forceinline__ float wave32_sum(float val) {
 // ---------------------------------------------------------------------------
 // 1. No-op Kernel (Phase 0/1 WDDM Launch Latency vs hipGraph Benchmark)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_noop(uint32_t* counter) {
+extern "C" __global__ void arcfall_noop(uint32_t* counter) {
     if (blockIdx.x == 0 && threadIdx.x == 0 && counter != nullptr) {
         counter[0] += 1u;
     }
@@ -159,7 +159,7 @@ extern "C" __global__ void smalltide_noop(uint32_t* counter) {
 // ---------------------------------------------------------------------------
 // 2. RMSNorm (FP32 in/out, FP32 gamma) - 1 block (256 threads) per row
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_rmsnorm_f32(
+extern "C" __global__ void arcfall_rmsnorm_f32(
     float* __restrict__ out,
     const float* __restrict__ x,
     const float* __restrict__ weight,
@@ -205,7 +205,7 @@ extern "C" __global__ void smalltide_rmsnorm_f32(
 //    Grid: (ceil(N / 4), 1, 1), Block: (128, 1, 1) -> 4 warps (Wave32), 1 warp per output row!
 //    K must be a multiple of 16 (Inkling-2-Mini: 2304, 3072, 1152 -> all multiples of 128!).
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_gemv_fp8_e4m3_f32(
+extern "C" __global__ void arcfall_gemv_fp8_e4m3_f32(
     float* __restrict__ y,
     const float* __restrict__ x,
     const uint8_t* __restrict__ w_fp8,
@@ -295,7 +295,7 @@ extern "C" __global__ void smalltide_gemv_fp8_e4m3_f32(
 //    Grid: (ceil(N / 4), 1, 1), Block: (128, 1, 1) -> 4 warps, 1 warp per output row.
 //    K must be a multiple of 8 (all Inkling-2-Mini dense dims are multiples of 64).
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_gemv_bf16_f32(
+extern "C" __global__ void arcfall_gemv_bf16_f32(
     float* __restrict__ y,
     const float* __restrict__ x,
     const uint16_t* __restrict__ w_bf16,
@@ -340,7 +340,7 @@ extern "C" __global__ void smalltide_gemv_bf16_f32(
 //    Global `outer_scale` multiplies the row sum.
 //    Grid: (ceil(N / 4), 1, 1), Block: (128, 1, 1) -> 4 warps, 1 warp per output row.
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_gemv_nvfp4_f32(
+extern "C" __global__ void arcfall_gemv_nvfp4_f32(
     float* __restrict__ y,
     const float* __restrict__ x,
     const uint8_t* __restrict__ w_packed, // [N, K/2]
@@ -405,7 +405,7 @@ extern "C" __global__ void smalltide_gemv_nvfp4_f32(
 //    Verified on-disk safetensors shape: `w_scales` is [N, K/32] UE8M0 (`[128, 2304, 72]`).
 //    Grid: (ceil(N / 4), 1, 1), Block: (128, 1, 1) -> 4 warps, 1 warp per output row.
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_gemv_mxfp8_f32(
+extern "C" __global__ void arcfall_gemv_mxfp8_f32(
     float* __restrict__ y,
     const float* __restrict__ x,
     const uint8_t* __restrict__ w_fp8,    // [N, K]
@@ -495,7 +495,7 @@ struct GemvMultiArgs {
     uint32_t total_rows;
 };
 
-extern "C" __global__ void smalltide_gemv_multi(GemvMultiArgs a) {
+extern "C" __global__ void arcfall_gemv_multi(GemvMultiArgs a) {
     uint32_t warp = threadIdx.x >> 5, lane = threadIdx.x & 31u;
     uint32_t grow = blockIdx.x * 4u + warp;
     if (grow >= a.total_rows) return;
@@ -638,7 +638,7 @@ __device__ __forceinline__ float sconv_step(float* st, const float* w4, const fl
     return y;
 }
 
-extern "C" __global__ void smalltide_attn_prep_decode(AttnPrepArgs a) {
+extern "C" __global__ void arcfall_attn_prep_decode(AttnPrepArgs a) {
     __shared__ float sh[4];
     uint32_t b = blockIdx.x, t = threadIdx.x;
     if (b < a.n_kv) {
@@ -738,7 +738,7 @@ __device__ __forceinline__ void fm_reduce4(float v0, float v1, float v2, float v
     __syncthreads();
 }
 
-extern "C" __global__ void smalltide_fused_mix_decode(FusedMixArgs a) {
+extern "C" __global__ void arcfall_fused_mix_decode(FusedMixArgs a) {
     __shared__ float red[4][32];
     __shared__ float tot[4];
     __shared__ float s_inv[16];
@@ -876,7 +876,7 @@ extern "C" __global__ void smalltide_fused_mix_decode(FusedMixArgs a) {
 // F32 weights); rows are contiguous (x stride k_cols, y stride n_rows).
 //   Grid: ceil(total_rows / 4), Block: 128
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_gemv_multi_rows(GemvMultiArgs a, uint32_t m_rows) {
+extern "C" __global__ void arcfall_gemv_multi_rows(GemvMultiArgs a, uint32_t m_rows) {
     uint32_t warp = threadIdx.x >> 5, lane = threadIdx.x & 31u;
     uint32_t grow = blockIdx.x * 4u + warp;
     if (grow >= a.total_rows) return;
@@ -1023,7 +1023,7 @@ extern "C" __global__ void smalltide_gemv_multi_rows(GemvMultiArgs a, uint32_t m
 // Multi-segment WMMA FP8 GEMM for <= 16 rows (all segments FP8, n_rows % 16 == 0, k_cols % 32 == 0).
 // 2 warps/block (32 rows/block -> high CU occupancy on 2304-row down/o projections!) + 2x K-unroll.
 //   Grid: (ceil(total_rows / 32)), Block: 64
-extern "C" __global__ void smalltide_gemv_multi_wmma(GemvMultiArgs a, uint32_t m_rows) {
+extern "C" __global__ void arcfall_gemv_multi_wmma(GemvMultiArgs a, uint32_t m_rows) {
     uint32_t warp = threadIdx.x >> 5, l = threadIdx.x & 31u;
     uint32_t n0 = (blockIdx.x * 2u + warp) * 16u;
     if (n0 >= a.total_rows) return;
@@ -1133,11 +1133,11 @@ __device__ __forceinline__ void gemv_multi_wmma_rg(GemvMultiArgs a, uint32_t m_r
     }
 }
 
-extern "C" __global__ void smalltide_gemv_multi_wmma_m32(GemvMultiArgs a, uint32_t m_rows) {
+extern "C" __global__ void arcfall_gemv_multi_wmma_m32(GemvMultiArgs a, uint32_t m_rows) {
     gemv_multi_wmma_rg<2u>(a, m_rows);
 }
 
-extern "C" __global__ void smalltide_gemv_multi_wmma_m64(GemvMultiArgs a, uint32_t m_rows) {
+extern "C" __global__ void arcfall_gemv_multi_wmma_m64(GemvMultiArgs a, uint32_t m_rows) {
     gemv_multi_wmma_rg<4u>(a, m_rows);
 }
 
@@ -1199,15 +1199,15 @@ __device__ __forceinline__ void gemv_multi_wmma_bf16_rg(GemvMultiArgs a, uint32_
     }
 }
 
-extern "C" __global__ void smalltide_gemv_multi_wmma_bf16(GemvMultiArgs a, uint32_t m_rows) {
+extern "C" __global__ void arcfall_gemv_multi_wmma_bf16(GemvMultiArgs a, uint32_t m_rows) {
     gemv_multi_wmma_bf16_rg<1u>(a, m_rows);
 }
 
-extern "C" __global__ void smalltide_gemv_multi_wmma_bf16_m32(GemvMultiArgs a, uint32_t m_rows) {
+extern "C" __global__ void arcfall_gemv_multi_wmma_bf16_m32(GemvMultiArgs a, uint32_t m_rows) {
     gemv_multi_wmma_bf16_rg<2u>(a, m_rows);
 }
 
-extern "C" __global__ void smalltide_gemv_multi_wmma_bf16_m64(GemvMultiArgs a, uint32_t m_rows) {
+extern "C" __global__ void arcfall_gemv_multi_wmma_bf16_m64(GemvMultiArgs a, uint32_t m_rows) {
     gemv_multi_wmma_bf16_rg<4u>(a, m_rows);
 }
 
@@ -1233,7 +1233,7 @@ __device__ __forceinline__ float prep_tau(const AttnPrepRowsExt& e, uint32_t row
     return 1.0f + e.tau_alpha * logf(fmaxf(p / e.tau_floor, 1.0f));
 }
 
-extern "C" __global__ void smalltide_attn_prep_rows(AttnPrepArgs a, AttnPrepRowsExt e) {
+extern "C" __global__ void arcfall_attn_prep_rows(AttnPrepArgs a, AttnPrepRowsExt e) {
     __shared__ float sh[4];
     uint32_t b = blockIdx.x, t = threadIdx.x;
     if (b < a.n_kv) {
@@ -1338,7 +1338,7 @@ struct MixRowsArgs {
     float eps;
 };
 
-extern "C" __global__ void smalltide_mix_rows(MixRowsArgs a) {
+extern "C" __global__ void arcfall_mix_rows(MixRowsArgs a) {
     __shared__ float red[4][32];
     __shared__ float tot[4];
     __shared__ float s_inv[16];
@@ -1486,7 +1486,7 @@ struct CtrlMultiArgs {
     float eps;
 };
 
-extern "C" __global__ void smalltide_ctrl_prep_multi(CtrlMultiArgs a) {
+extern "C" __global__ void arcfall_ctrl_prep_multi(CtrlMultiArgs a) {
     uint32_t side = blockIdx.x, row = blockIdx.y, it = blockIdx.z, H = a.hidden;
     const float* src = ((side == 0u) ? a.cur[it] : a.msg[it]) + static_cast<size_t>(row) * H;
     float* dst = a.out[it] + (static_cast<size_t>(row) * 2u + side) * H;
@@ -1506,7 +1506,7 @@ extern "C" __global__ void smalltide_ctrl_prep_multi(CtrlMultiArgs a) {
     for (uint32_t d = threadIdx.x; d < H; d += blockDim.x) dst[d] = src[d] * inv;
 }
 
-extern "C" __global__ void smalltide_ctrl_apply_norm_multi(CtrlMultiArgs a) {
+extern "C" __global__ void arcfall_ctrl_apply_norm_multi(CtrlMultiArgs a) {
     __shared__ float red[4][32];
     __shared__ float tot[4];
     uint32_t row = blockIdx.x, it = blockIdx.y, H = a.hidden, nt = blockDim.x, t = threadIdx.x;
@@ -1540,7 +1540,7 @@ extern "C" __global__ void smalltide_ctrl_apply_norm_multi(CtrlMultiArgs a) {
 // Supports up to 64 rows (512 pairs across 128 experts), splitting any expert picked by > 16 rows
 // into ceil(cnt / 16) standard 16-row WMMA work items (at most 160 work items total).
 //   Grid: 1, Block: 256
-extern "C" __global__ void smalltide_moe_group_rows3(
+extern "C" __global__ void arcfall_moe_group_rows3(
     uint32_t* __restrict__ work, uint32_t* __restrict__ pairs, const uint32_t* __restrict__ route,
     const uint32_t* __restrict__ slot_table, uint32_t rows, _Float16* __restrict__ x16,
     const float* __restrict__ x, uint32_t n_x
@@ -1760,7 +1760,7 @@ __device__ __forceinline__ void gemv_q4_0_rows_impl(
     }
 }
 
-extern "C" __global__ void smalltide_gemv_q4_0_rows_f32(
+extern "C" __global__ void arcfall_gemv_q4_0_rows_f32(
     float* __restrict__ y,
     const float* __restrict__ x,
     const uint8_t* __restrict__ w_q4,

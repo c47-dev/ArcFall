@@ -2,6 +2,7 @@
 //! async expert reader, Safetensors & GGUF parsers, and optional 4 KB-aligned expert packer.
 
 pub mod dense_loader;
+pub mod gguf;
 pub mod quant;
 pub mod safetensors;
 pub mod stide_pack;

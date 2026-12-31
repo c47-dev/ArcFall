@@ -1,5 +1,5 @@
-// SmallTide RDNA 4 (gfx1201 / RX 9070 XT 16 GB) Qwen4-35B-A3B HIP Kernels.
-// 1:1 Wave32 port of `crates/smalltide-backend-cuda/kernels/qwen4_ops.cuh`.
+// ArcFall RDNA 4 (gfx1201 / RX 9070 XT 16 GB) Qwen4-35B-A3B HIP Kernels.
+// 1:1 Wave32 port of `crates/arcfall-backend-cuda/kernels/qwen4_ops.cuh`.
 
 #pragma once
 
@@ -7,7 +7,7 @@
 // 1. Grouped Zero-Centered RMSNorm (`Qwen4MoeTextRMSNorm`: `norm(x) * (1.0 + weight)`)
 // =================================================================================================
 
-extern "C" __global__ void smalltide_qwen4_rmsnorm_1plus_f32(
+extern "C" __global__ void arcfall_qwen4_rmsnorm_1plus_f32(
     float* __restrict__ out,
     const float* __restrict__ x,
     const float* __restrict__ weight,
@@ -85,7 +85,7 @@ extern "C" __global__ void smalltide_qwen4_rmsnorm_1plus_f32(
 // 2. 4-Stream Hyper-Connections (`Qwen4MoeTextGatedResidual`)
 // =================================================================================================
 
-extern "C" __global__ void smalltide_qwen4_repeat_hc_f32(
+extern "C" __global__ void arcfall_qwen4_repeat_hc_f32(
     float* __restrict__ out,
     const float* __restrict__ emb,
     uint32_t rows,
@@ -103,7 +103,7 @@ extern "C" __global__ void smalltide_qwen4_repeat_hc_f32(
     }
 }
 
-extern "C" __global__ void smalltide_qwen4_scale_silu_f32(
+extern "C" __global__ void arcfall_qwen4_scale_silu_f32(
     float* __restrict__ x,
     float scale,
     uint32_t n
@@ -114,7 +114,7 @@ extern "C" __global__ void smalltide_qwen4_scale_silu_f32(
     x[i] = v / (1.0f + expf(-v));
 }
 
-extern "C" __global__ void smalltide_qwen4_hc_mix_reduce_f32(
+extern "C" __global__ void arcfall_qwen4_hc_mix_reduce_f32(
     float* __restrict__ out,
     const float* __restrict__ w_up,
     const float* __restrict__ h_norm,
@@ -144,7 +144,7 @@ extern "C" __global__ void smalltide_qwen4_hc_mix_reduce_f32(
         make_float4(acc.x * inv_c, acc.y * inv_c, acc.z * inv_c, acc.w * inv_c);
 }
 
-extern "C" __global__ void smalltide_qwen4_hc_inject_f32(
+extern "C" __global__ void arcfall_qwen4_hc_inject_f32(
     float* __restrict__ hyper,
     const float* __restrict__ y,
     const float* __restrict__ inj_raw,
@@ -262,7 +262,7 @@ extern "C" __global__ void smalltide_qwen4_hc_inject_f32(
 // 3. PLE Layer Gating & Dilated Depthwise Causal Conv1d (`k=4, dilation=3`)
 // =================================================================================================
 
-extern "C" __global__ void smalltide_qwen4_ple_gate_f32(
+extern "C" __global__ void arcfall_qwen4_ple_gate_f32(
     float* __restrict__ gv_out,
     const float* __restrict__ key_normed,
     const float* __restrict__ query_normed,
@@ -318,7 +318,7 @@ extern "C" __global__ void smalltide_qwen4_ple_gate_f32(
     }
 }
 
-extern "C" __global__ void smalltide_qwen4_ple_conv_add_f32(
+extern "C" __global__ void arcfall_qwen4_ple_conv_add_f32(
     float* __restrict__ hyper,
     float* __restrict__ state,
     const float* __restrict__ gv,
@@ -361,7 +361,7 @@ extern "C" __global__ void smalltide_qwen4_ple_conv_add_f32(
 // 4. Gated DeltaNet (GDN): Causal Conv1d+SiLU, Gate, Zero-Barrier Wave32 Recurrence, RMSNormGated
 // =================================================================================================
 
-extern "C" __global__ void smalltide_qwen4_gdn_conv1d_silu_f32(
+extern "C" __global__ void arcfall_qwen4_gdn_conv1d_silu_f32(
     float* __restrict__ out,
     float* __restrict__ state,
     const float* __restrict__ x,
@@ -398,7 +398,7 @@ extern "C" __global__ void smalltide_qwen4_gdn_conv1d_silu_f32(
     state[2u * dim + c] = s2;
 }
 
-extern "C" __global__ void smalltide_qwen4_gdn_conv1d_silu_prefill_f32(
+extern "C" __global__ void arcfall_qwen4_gdn_conv1d_silu_prefill_f32(
     float* __restrict__ out,
     float* __restrict__ state,
     const float* __restrict__ x,
@@ -439,7 +439,7 @@ extern "C" __global__ void smalltide_qwen4_gdn_conv1d_silu_prefill_f32(
     }
 }
 
-extern "C" __global__ void smalltide_qwen4_gdn_gate_f32(
+extern "C" __global__ void arcfall_qwen4_gdn_gate_f32(
     float* __restrict__ beta_out,
     float* __restrict__ g_out,
     const float* __restrict__ a_raw,
@@ -459,7 +459,7 @@ extern "C" __global__ void smalltide_qwen4_gdn_gate_f32(
     beta_out[idx] = sigmoid_f32(b_raw[idx]);
 }
 
-extern "C" __global__ void smalltide_qwen4_gdn_recurrent_f32(
+extern "C" __global__ void arcfall_qwen4_gdn_recurrent_f32(
     float* __restrict__ out,
     float* __restrict__ state_out,
     const float* __restrict__ state_in,
@@ -549,11 +549,11 @@ extern "C" __global__ void smalltide_qwen4_gdn_recurrent_f32(
 
 // ---------------------------------------------------------------------------
 // Chunkwise Parallel WY-Representation Gated DeltaNet (C = 32) on RDNA 4 FP16 WMMA!
-// Exact mathematical identity of `smalltide_qwen4_gdn_recurrent_f32`:
+// Exact mathematical identity of `arcfall_qwen4_gdn_recurrent_f32`:
 //   Kernel 1 (parallel over all chunks): L2-norm Q/K, solve (I + A)^{-1} in LDS, emit W, U, Q_sc, K_sc_T, P_causal, g_end.
 //   Kernel 2 (register-resident S[128,16], ZERO LDS, ZERO barriers): 51 WMMAs per 32-token chunk!
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_qwen4_gdn_chunk_prep_f32(
+extern "C" __global__ void arcfall_qwen4_gdn_chunk_prep_f32(
     _Float16* __restrict__ W_buf,      // [num_v_heads * n_chunks, 32, 128]
     _Float16* __restrict__ Q_buf,      // [num_v_heads * n_chunks, 32, 128]
     _Float16* __restrict__ KT_buf,     // [num_v_heads * n_chunks, 128, 32]
@@ -775,7 +775,7 @@ extern "C" __global__ void smalltide_qwen4_gdn_chunk_prep_f32(
     }
 }
 
-extern "C" __global__ void smalltide_qwen4_gdn_chunk_wmma_f32(
+extern "C" __global__ void arcfall_qwen4_gdn_chunk_wmma_f32(
     float* __restrict__ out,
     float* __restrict__ state_out,
     const float* __restrict__ state_in,
@@ -908,7 +908,7 @@ extern "C" __global__ void smalltide_qwen4_gdn_chunk_wmma_f32(
     }
 }
 
-extern "C" __global__ void smalltide_qwen4_rmsnorm_gated_f32(
+extern "C" __global__ void arcfall_qwen4_rmsnorm_gated_f32(
     float* __restrict__ out,
     const float* __restrict__ x,
     const float* __restrict__ z,
@@ -949,7 +949,7 @@ extern "C" __global__ void smalltide_qwen4_rmsnorm_gated_f32(
 
 #define QWEN4_KV_PAGE_POS 64u
 
-extern "C" __global__ void smalltide_qwen4_qsa_prep_f32(
+extern "C" __global__ void arcfall_qwen4_qsa_prep_f32(
     float* __restrict__ q_out,
     float* __restrict__ gate_out,
     uint8_t* __restrict__ k_cache,
@@ -1101,7 +1101,7 @@ extern "C" __global__ void smalltide_qwen4_qsa_prep_f32(
     }
 }
 
-extern "C" __global__ void smalltide_qwen4_qsa_indexer_q_f32(
+extern "C" __global__ void arcfall_qwen4_qsa_indexer_q_f32(
     float* __restrict__ iq_out,
     const float* __restrict__ index_qk,
     const float* __restrict__ q_ln_w,
@@ -1149,7 +1149,7 @@ extern "C" __global__ void smalltide_qwen4_qsa_indexer_q_f32(
     reinterpret_cast<float4*>(dst)[lane] = reinterpret_cast<const float4*>(s_q)[lane];
 }
 
-extern "C" __global__ void smalltide_qwen4_qsa_indexer_k_f32(
+extern "C" __global__ void arcfall_qwen4_qsa_indexer_k_f32(
     _Float16* __restrict__ ik_comp,
     float* __restrict__ ik_tail,
     const float* __restrict__ index_qk,
@@ -1225,7 +1225,7 @@ extern "C" __global__ void smalltide_qwen4_qsa_indexer_k_f32(
     reinterpret_cast<float4*>(ik_tail + 3u * 128u)[lane] = t3;
 }
 
-extern "C" __global__ void smalltide_qwen4_qsa_indexer_score_f32(
+extern "C" __global__ void arcfall_qwen4_qsa_indexer_score_f32(
     float* __restrict__ scores_out,
     const float* __restrict__ iq,
     const _Float16* __restrict__ ik_comp,
@@ -1330,7 +1330,7 @@ extern "C" __global__ void smalltide_qwen4_qsa_indexer_score_f32(
     }
 }
 
-extern "C" __global__ void smalltide_qwen4_qsa_topk_groups_f32(
+extern "C" __global__ void arcfall_qwen4_qsa_topk_groups_f32(
     uint32_t* __restrict__ topk_out,
     const float* __restrict__ scores,
     uint32_t pos0,
@@ -1445,7 +1445,7 @@ extern "C" __global__ void smalltide_qwen4_qsa_topk_groups_f32(
 // Processes 2 adjacent query rows `(r0, r1)` simultaneously in one 16x16x16 WMMA pass (0 extra VGPRs,
 // 100% WMMA utilization, ~40% fewer KV reads & FP8 decodes).
 // Grid: (n_kv_heads, ceil(rows / 2), 1), Block: (128, 1, 1)
-extern "C" __global__ void smalltide_qwen4_qsa_attn_2row_f32(
+extern "C" __global__ void arcfall_qwen4_qsa_attn_2row_f32(
     float* __restrict__ out,
     const float* __restrict__ q,
     const float* __restrict__ gate,
@@ -1790,7 +1790,7 @@ extern "C" __global__ void smalltide_qwen4_qsa_attn_2row_f32(
         }
 }
 
-extern "C" __global__ void smalltide_qwen4_qsa_attn_split_f32(
+extern "C" __global__ void arcfall_qwen4_qsa_attn_split_f32(
     float* __restrict__ out,
     float* __restrict__ part_o,
     float* __restrict__ part_m,
@@ -2182,7 +2182,7 @@ extern "C" __global__ void smalltide_qwen4_qsa_attn_split_f32(
     }
 }
 
-extern "C" __global__ void smalltide_qwen4_qsa_attn_reduce_f32(
+extern "C" __global__ void arcfall_qwen4_qsa_attn_reduce_f32(
     float* __restrict__ out,
     const float* __restrict__ part_o,
     const float* __restrict__ part_m,
@@ -2231,7 +2231,7 @@ extern "C" __global__ void smalltide_qwen4_qsa_attn_reduce_f32(
 // 6. MoE: 256-Expert Softmax Top-8 Router, 256-Expert GPU Row Grouper, Shared Expert Gate Add
 // =================================================================================================
 
-extern "C" __global__ void smalltide_qwen4_router_softmax_topk8_f32(
+extern "C" __global__ void arcfall_qwen4_router_softmax_topk8_f32(
     uint32_t* __restrict__ route,
     const float* __restrict__ logits,
     uint32_t num_experts,
@@ -2330,7 +2330,7 @@ extern "C" __global__ void smalltide_qwen4_router_softmax_topk8_f32(
     }
 }
 
-extern "C" __global__ void smalltide_qwen4_moe_group_rows_256(
+extern "C" __global__ void arcfall_qwen4_moe_group_rows_256(
     uint32_t* __restrict__ work,
     uint32_t* __restrict__ pairs,
     const uint32_t* __restrict__ route,
@@ -2431,7 +2431,7 @@ extern "C" __global__ void smalltide_qwen4_moe_group_rows_256(
     }
 }
 
-extern "C" __global__ void smalltide_qwen4_shared_gate_add_f32(
+extern "C" __global__ void arcfall_qwen4_shared_gate_add_f32(
     float* __restrict__ out,
     const float* __restrict__ routed,
     const float* __restrict__ shared,
@@ -2455,7 +2455,7 @@ extern "C" __global__ void smalltide_qwen4_shared_gate_add_f32(
     );
 }
 
-extern "C" __global__ void smalltide_qwen4_moe_group_prefill_256(
+extern "C" __global__ void arcfall_qwen4_moe_group_prefill_256(
     uint32_t* __restrict__ desc,
     const uint32_t* __restrict__ route,
     const uint32_t* __restrict__ slot_table,
@@ -2541,7 +2541,7 @@ extern "C" __global__ void smalltide_qwen4_moe_group_prefill_256(
 
 // P2b: Low-VGPR, 4 KB LDS `hc_up_mix_reduce` specialized for `rows <= 4` (e.g. MTP `K=1..3`!).
 // (4x less LDS & 4x fewer live VGPRs vs 16-row version; `rows >= 4` routes to WMMA prefill kernel.)
-extern "C" __global__ void smalltide_qwen4_hc_up_mix_reduce_fp8_f32(
+extern "C" __global__ void arcfall_qwen4_hc_up_mix_reduce_fp8_f32(
     float* __restrict__ x_mixed,
     const float* __restrict__ hc_down,
     const uint8_t* __restrict__ w_fp8,
@@ -2751,7 +2751,7 @@ __device__ __forceinline__ void hc_down_inj_pair_hip(
     }
 }
 
-extern "C" __global__ void smalltide_qwen4_hc_down_inj_fp8_f32(
+extern "C" __global__ void arcfall_qwen4_hc_down_inj_fp8_f32(
     float* __restrict__ y_down,
     float* __restrict__ y_inj,
     const float* __restrict__ x,
@@ -2836,7 +2836,7 @@ extern "C" __global__ void smalltide_qwen4_hc_down_inj_fp8_f32(
 }
 
 // Opt v13: RDNA 4 WMMA Hyper-Connections Up + Mix-Reduce (`rows = 2..16`, `hc_count == 4`, `hidden % 16 == 0`).
-extern "C" __global__ void smalltide_qwen4_hc_up_mix_reduce_fp8_wmma(
+extern "C" __global__ void arcfall_qwen4_hc_up_mix_reduce_fp8_wmma(
     float* __restrict__ x_mixed,
     const float* __restrict__ hc_down,
     const uint8_t* __restrict__ w_fp8,
@@ -2914,7 +2914,7 @@ extern "C" __global__ void smalltide_qwen4_hc_up_mix_reduce_fp8_wmma(
 }
 
 // Opt v13: RDNA 4 WMMA Fused SwiGLU + FP8 GEMM (`rows = 2..16`, `k_cols <= 512`).
-extern "C" __global__ void smalltide_gemv_fp8_swiglu_wmma(
+extern "C" __global__ void arcfall_gemv_fp8_swiglu_wmma(
     float* __restrict__ y,
     const float* __restrict__ gate,
     const float* __restrict__ up,
@@ -2983,7 +2983,7 @@ extern "C" __global__ void smalltide_gemv_fp8_swiglu_wmma(
 }
 
 // Opt v13: Fused causal Conv1d+SiLU + GDN gate (`beta`, `g`) in ONE launch (`rows <= 16`).
-extern "C" __global__ void smalltide_qwen4_gdn_conv1d_silu_gate_f32(
+extern "C" __global__ void arcfall_qwen4_gdn_conv1d_silu_gate_f32(
     float* __restrict__ out,
     float* __restrict__ state,
     const float* __restrict__ x,
@@ -3043,7 +3043,7 @@ extern "C" __global__ void smalltide_qwen4_gdn_conv1d_silu_gate_f32(
 // Completely eliminates writing and reading `sc.hc_up [rows, 8192]` (5.12 GB GDDR6 traffic per 1024 tokens)!
 // 2 warps/block share 16 M-rows of `hc_down` in 8 KB LDS (`s_a[16][256]` FP16), each warp covers 32 H-cols.
 //   Grid: (ceil(hidden / 64), ceil(rows / 16), 1), Block: 64
-extern "C" __global__ void smalltide_qwen4_hc_up_mix_reduce_prefill_fp8_f32(
+extern "C" __global__ void arcfall_qwen4_hc_up_mix_reduce_prefill_fp8_f32(
     float* __restrict__ x_mixed,
     const float* __restrict__ hc_down,
     const uint8_t* __restrict__ w_fp8,
@@ -3161,7 +3161,7 @@ extern "C" __global__ void smalltide_qwen4_hc_up_mix_reduce_prefill_fp8_f32(
 // Descriptor per layer (`desc_u64 + gi * 8`):
 //   [0]=conv_dst, [1]=conv_hist, [2]=ssm, [3]=qkv, [4]=beta, [5]=g
 // Grid: (num_v_heads * 8, num_layers, 1), Block: (128, 1, 1)
-extern "C" __global__ void smalltide_qwen4_gdn_rollback_batch_f32(
+extern "C" __global__ void arcfall_qwen4_gdn_rollback_batch_f32(
     const uint64_t* __restrict__ desc_u64,
     uint32_t num_k_heads,
     uint32_t num_v_heads,
@@ -3251,7 +3251,7 @@ extern "C" __global__ void smalltide_qwen4_gdn_rollback_batch_f32(
 // Descriptor per layer (`desc_u64 + qi * 6`):
 //   [0]=ik_comp, [1]=ik_tail, [2]=ik_tail_snap, [3]=index_qk, [4]=k_ln_w, [5]=0
 // Grid: (num_layers, 1, 1), Block: (32, 1, 1)
-extern "C" __global__ void smalltide_qwen4_qsa_rollback_batch_f32(
+extern "C" __global__ void arcfall_qwen4_qsa_rollback_batch_f32(
     const uint64_t* __restrict__ desc_u64,
     uint32_t pos0,
     uint32_t keep,
@@ -3334,7 +3334,7 @@ extern "C" __global__ void smalltide_qwen4_qsa_rollback_batch_f32(
 // Eliminates 40 kernel launches/step AND 100% of `sc.block_out` DRAM round-trips!
 // Grid: (hc_count, rows, 1), Block: (256, 1, 1)
 // =============================================================================
-extern "C" __global__ void smalltide_qwen4_moe_post_hc_inject_f32(
+extern "C" __global__ void arcfall_qwen4_moe_post_hc_inject_f32(
     float* __restrict__ hyper,
     const float* __restrict__ moe_tmp,
     const uint32_t* __restrict__ slot_table,
@@ -3505,7 +3505,7 @@ extern "C" __global__ void smalltide_qwen4_moe_post_hc_inject_f32(
 }
 
 // === Opt v14: Zen 5 AVX-512-VNNI Mapped Coherent Doorbell Kernels ===
-extern "C" __global__ void smalltide_qwen4_doorbell_publish_f32(
+extern "C" __global__ void arcfall_qwen4_doorbell_publish_f32(
     uint8_t* __restrict__ mapped_ring,
     const uint32_t* __restrict__ route,
     const uint32_t* __restrict__ slot_table,
@@ -3637,7 +3637,7 @@ extern "C" __global__ void smalltide_qwen4_doorbell_publish_f32(
 // Grid: (1, 1, 1), Block: 256.
 // Fuses 256-expert `router_softmax_topk8` + `doorbell_publish` + `moe_group_rows_256` + `x->x16`
 // into ONE launch for `rows <= 8` (1:1 with CUDA qwen4_ops.cuh).
-extern "C" __global__ void smalltide_qwen4_router_doorbell_group_256(
+extern "C" __global__ void arcfall_qwen4_router_doorbell_group_256(
     uint32_t* __restrict__ work,
     uint32_t* __restrict__ pairs,
     uint32_t* __restrict__ route,
@@ -3925,7 +3925,7 @@ extern "C" __global__ void smalltide_qwen4_router_doorbell_group_256(
     }
 }
 
-extern "C" __global__ void smalltide_qwen4_doorbell_wait_scatter_f32(
+extern "C" __global__ void arcfall_qwen4_doorbell_wait_scatter_f32(
     float* __restrict__ moe_tmp,
     const uint8_t* __restrict__ mapped_ring,
     const uint32_t* __restrict__ d_mc_vram,

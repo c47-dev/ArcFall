@@ -87,7 +87,7 @@ fn main() {
     // `hsaco_table.rs` is included by src/ffi.rs: (architecture, code object) in list order.
     let mut table = String::from("pub static EMBEDDED_HSACOS: &[(&str, &[u8])] = &[\n");
     for a in &archs {
-        writeln!(table, "    (\"{a}\", include_bytes!(concat!(env!(\"OUT_DIR\"), \"/smalltide_{a}.hsaco\"))),").unwrap();
+        writeln!(table, "    (\"{a}\", include_bytes!(concat!(env!(\"OUT_DIR\"), \"/arcfall_{a}.hsaco\"))),").unwrap();
     }
     table.push_str("];\n");
     std::fs::write(out_dir.join("hsaco_table.rs"), table).expect("write hsaco_table.rs");
@@ -95,8 +95,8 @@ fn main() {
     let Some(hipcc) = find_hipcc() else {
         // Check for prebuilt .hsaco files (e.g. extracted from official release binary) before falling back to empty placeholders.
         for a in &archs {
-            let prebuilt = Path::new("prebuilt").join(format!("smalltide_{a}.hsaco"));
-            let out_path = out_dir.join(format!("smalltide_{a}.hsaco"));
+            let prebuilt = Path::new("prebuilt").join(format!("arcfall_{a}.hsaco"));
+            let out_path = out_dir.join(format!("arcfall_{a}.hsaco"));
             if prebuilt.exists() {
                 println!("cargo:rerun-if-changed={}", prebuilt.display());
                 std::fs::copy(&prebuilt, &out_path).expect("copy prebuilt hsaco");
@@ -109,7 +109,7 @@ fn main() {
     };
 
     for arch in &archs {
-        let hsaco_out = out_dir.join(format!("smalltide_{arch}.hsaco"));
+        let hsaco_out = out_dir.join(format!("arcfall_{arch}.hsaco"));
         let status = Command::new(&hipcc)
             .args([
                 "--genco",

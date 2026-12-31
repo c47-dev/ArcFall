@@ -2,7 +2,7 @@
 //!
 //! All ROCm/HIP symbols are isolated inside this crate behind `arcfall_core::ComputeBackend`.
 //! Loading `amdhip64_7.dll` dynamically via `libloading` avoids hard DLL dependencies so the
-//! same SmallTide binary can gracefully select CUDA or Vulkan on non-AMD GPUs in Phase 5.
+//! same ArcFall binary can gracefully select CUDA or Vulkan on non-AMD GPUs in Phase 5.
 
 pub mod backend;
 pub mod ffi;

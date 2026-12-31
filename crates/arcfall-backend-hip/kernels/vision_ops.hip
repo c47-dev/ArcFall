@@ -1,4 +1,4 @@
-// SmallTide RDNA 4 (gfx1201) kernels for Inkling 2's vision tower (transformers'
+// ArcFall RDNA 4 (gfx1201) kernels for Inkling 2's vision tower (transformers'
 // Inkling2VisionModel: a 23-layer ViT with a class token, LayerNorm, LayerScale, axial 2D RoPE and
 // full attention over one image, then the 2x2 merger). Activations are f32 on the device; the
 // weights are the checkpoint's BF16, streamed a layer at a time (see vision.rs).
@@ -21,7 +21,7 @@ __device__ __forceinline__ short vit_to_bf16(float f) {
 // are), W bf16, Y f32. k_cols a multiple of 32.
 //    Grid: (ceil(N / 64), ceil(M / 128)), Block: 256 (a warp 16 rows, 4 N tiles)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_vit_gemm_bf16(
+extern "C" __global__ void arcfall_vit_gemm_bf16(
     float* __restrict__ y, const float* __restrict__ x, const uint16_t* __restrict__ w,
     uint32_t m_rows, uint32_t n_rows, uint32_t k_cols
 ) {
@@ -83,7 +83,7 @@ extern "C" __global__ void smalltide_vit_gemm_bf16(
 // or residual.
 //    Grid: (ceil(N / 256), M), Block: 256
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_vit_epilogue(
+extern "C" __global__ void arcfall_vit_epilogue(
     float* out, const float* y, const uint16_t* __restrict__ bias, const uint16_t* __restrict__ gamma,
     const float* residual, uint32_t m_rows, uint32_t n_cols, uint32_t gelu
 ) {
@@ -107,7 +107,7 @@ extern "C" __global__ void smalltide_vit_epilogue(
 // out may be x.
 //    Grid: (rows), Block: 256
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_vit_ln(
+extern "C" __global__ void arcfall_vit_ln(
     float* out, const float* x, const uint16_t* __restrict__ w, const uint16_t* __restrict__ b,
     uint32_t rows, uint32_t n, float eps
 ) {
@@ -156,7 +156,7 @@ extern "C" __global__ void smalltide_vit_ln(
 // turns by angle j of the row's table (cos / sin [N][32]: 16 column angles, then 16 row angles).
 //    Grid: (N), Block: 256
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_vit_rope(
+extern "C" __global__ void arcfall_vit_rope(
     float* qkv, uint32_t n_rows, uint32_t heads, const float* __restrict__ cs, const float* __restrict__ sn
 ) {
     uint32_t r = blockIdx.x;
@@ -182,7 +182,7 @@ extern "C" __global__ void smalltide_vit_rope(
 // in registers); K and V are staged 32 keys at a time in shared memory.
 //    Grid: (ceil(N / 64), H), Block: 64
 // ---------------------------------------------------------------------------
-extern "C" __global__ void __launch_bounds__(64) smalltide_vit_attn(
+extern "C" __global__ void __launch_bounds__(64) arcfall_vit_attn(
     float* __restrict__ out, const float* __restrict__ qkv, uint32_t n_rows, uint32_t heads
 ) {
     __shared__ float s_k[32 * 64];
@@ -237,7 +237,7 @@ extern "C" __global__ void __launch_bounds__(64) smalltide_vit_attn(
     }
 }
 
-extern "C" __global__ void smalltide_vit_rope_neox(
+extern "C" __global__ void arcfall_vit_rope_neox(
     float* qkv, uint32_t n_rows, uint32_t heads, uint32_t head_dim,
     const float* __restrict__ cs, const float* __restrict__ sn
 ) {
@@ -261,7 +261,7 @@ extern "C" __global__ void smalltide_vit_rope_neox(
     }
 }
 
-extern "C" __global__ void __launch_bounds__(64) smalltide_vit_attn_hd72(
+extern "C" __global__ void __launch_bounds__(64) arcfall_vit_attn_hd72(
     float* __restrict__ out, const float* __restrict__ qkv, uint32_t n_rows, uint32_t heads
 ) {
     __shared__ float s_k[16 * 72];

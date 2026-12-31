@@ -20,6 +20,39 @@ pub const QWEN4_TOOL_CALL_END: u32 = 248059;
 pub const QWEN4_THINK_START: u32 = 248068;
 pub const QWEN4_THINK_END: u32 = 248069;
 
+/// Dynamically resolved special token IDs from the loaded `tokenizer.json`
+/// (falls back to Qwen4 defaults only when a token is absent from the vocab).
+#[derive(Debug, Clone, Copy)]
+pub struct ChatSpecialTokens {
+    pub endoftext: u32,
+    pub im_start: u32,
+    pub im_end: u32,
+    pub vision_start: u32,
+    pub vision_end: u32,
+    pub image_pad: u32,
+    pub tool_call_start: u32,
+    pub tool_call_end: u32,
+    pub think_start: u32,
+    pub think_end: u32,
+}
+
+impl ChatSpecialTokens {
+    pub fn from_tokenizer(tok: &BpeTokenizer) -> Self {
+        Self {
+            endoftext: tok.token_id("<|endoftext|>").unwrap_or(QWEN4_ENDOFTEXT),
+            im_start: tok.token_id("<|im_start|>").unwrap_or(QWEN4_IM_START),
+            im_end: tok.token_id("<|im_end|>").unwrap_or(QWEN4_IM_END),
+            vision_start: tok.token_id("<|vision_start|>").unwrap_or(QWEN4_VISION_START),
+            vision_end: tok.token_id("<|vision_end|>").unwrap_or(QWEN4_VISION_END),
+            image_pad: tok.token_id("<|image_pad|>").unwrap_or(QWEN4_IMAGE_PAD),
+            tool_call_start: tok.token_id("<tool_call>").unwrap_or(QWEN4_TOOL_CALL_START),
+            tool_call_end: tok.token_id("</tool_call>").unwrap_or(QWEN4_TOOL_CALL_END),
+            think_start: tok.token_id("<think>").unwrap_or(QWEN4_THINK_START),
+            think_end: tok.token_id("</think>").unwrap_or(QWEN4_THINK_END),
+        }
+    }
+}
+
 static TOOL_CALL_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 fn next_tool_call_id() -> String {
@@ -249,7 +282,7 @@ fn reorder_tool_results(messages: &[Qwen4ChatMessage]) -> Vec<Qwen4ChatMessage> 
     out
 }
 
-fn push_content_tokens(tok: &BpeTokenizer, ids: &mut Vec<u32>, msg: &Qwen4ChatMessage, trim: bool) {
+fn push_content_tokens(tok: &BpeTokenizer, sp: &ChatSpecialTokens, ids: &mut Vec<u32>, msg: &Qwen4ChatMessage, trim: bool) {
     if msg.parts.is_empty() {
         let s = if trim { msg.content.trim() } else { msg.content.as_str() };
         if !s.is_empty() {
@@ -273,15 +306,15 @@ fn push_content_tokens(tok: &BpeTokenizer, ids: &mut Vec<u32>, msg: &Qwen4ChatMe
                 }
             }
             Qwen4ContentPart::Image => {
-                ids.push(QWEN4_VISION_START);
-                ids.push(QWEN4_IMAGE_PAD);
-                ids.push(QWEN4_VISION_END);
+                ids.push(sp.vision_start);
+                ids.push(sp.image_pad);
+                ids.push(sp.vision_end);
             }
         }
     }
 }
 
-fn push_tools_block(tok: &BpeTokenizer, ids: &mut Vec<u32>, tools: &[JsonValue]) {
+fn push_tools_block(tok: &BpeTokenizer, sp: &ChatSpecialTokens, ids: &mut Vec<u32>, tools: &[JsonValue]) {
     let norm: Vec<JsonValue> = tools.iter().filter_map(normalize_tool_spec).collect();
     if norm.is_empty() {
         return;
@@ -298,7 +331,7 @@ fn push_tools_block(tok: &BpeTokenizer, ids: &mut Vec<u32>, tools: &[JsonValue])
     ids.extend_from_slice(&tok.encode_ordinary(
         "</tools>\n\nIf you choose to call a function, use exactly this format:\n",
     ));
-    ids.push(QWEN4_TOOL_CALL_START);
+    ids.push(sp.tool_call_start);
     ids.extend_from_slice(&tok.encode_ordinary("\n"));
     ids.extend_from_slice(&tok.encode_ordinary(
         "<function={function-name}>\n\
@@ -307,10 +340,10 @@ fn push_tools_block(tok: &BpeTokenizer, ids: &mut Vec<u32>, tools: &[JsonValue])
          </parameter>\n\
          </function>\n",
     ));
-    ids.push(QWEN4_TOOL_CALL_END);
+    ids.push(sp.tool_call_end);
 }
 
-fn push_tool_call_tokens(tok: &BpeTokenizer, ids: &mut Vec<u32>, tc: &Qwen4ToolCall) {
+fn push_tool_call_tokens(tok: &BpeTokenizer, sp: &ChatSpecialTokens, ids: &mut Vec<u32>, tc: &Qwen4ToolCall) {
     let pairs = normalize_tool_call_args(&tc.arguments);
     let mut body = String::with_capacity(64);
     body.push_str("<function=");
@@ -324,10 +357,10 @@ fn push_tool_call_tokens(tok: &BpeTokenizer, ids: &mut Vec<u32>, tc: &Qwen4ToolC
         body.push_str("\n</parameter>\n");
     }
     body.push_str("</function>\n");
-    ids.push(QWEN4_TOOL_CALL_START);
+    ids.push(sp.tool_call_start);
     ids.extend_from_slice(&tok.encode_ordinary("\n"));
     ids.extend_from_slice(&tok.encode_ordinary(&body));
-    ids.push(QWEN4_TOOL_CALL_END);
+    ids.push(sp.tool_call_end);
 }
 
 /// Full official Qwen4 chat + tools encoder matching `encoding_qwen4.py`.
@@ -336,6 +369,7 @@ pub fn encode_qwen4_chat_full(
     messages: &[Qwen4ChatMessage],
     opts: &Qwen4EncodeOptions<'_>,
 ) -> Qwen4EncodedPrompt {
+    let sp = ChatSpecialTokens::from_tokenizer(tok);
     let effort = resolve_reasoning_effort(opts.enable_thinking, opts.reasoning_effort);
     let started_in_think = effort != "off";
     let nl = tok.encode_ordinary("\n");
@@ -343,12 +377,12 @@ pub fn encode_qwen4_chat_full(
     let mut ids: Vec<u32> = Vec::with_capacity(512);
 
     // 1. Leading system turn: `Reasoning effort is set to {effort}.` + optional `<tools>` block.
-    ids.push(QWEN4_IM_START);
+    ids.push(sp.im_start);
     ids.extend_from_slice(&tok.encode_ordinary(&format!(
         "system\nReasoning effort is set to {effort}."
     )));
     if !opts.tools.is_empty() {
-        push_tools_block(tok, &mut ids, opts.tools);
+        push_tools_block(tok, &sp, &mut ids, opts.tools);
         if let Some(forced) = opts.forced_tool {
             ids.extend_from_slice(&tok.encode_ordinary(&format!(
                 "\n\nYou MUST call the function `{forced}` to answer the user."
@@ -359,7 +393,7 @@ pub fn encode_qwen4_chat_full(
             ));
         }
     }
-    ids.push(QWEN4_IM_END);
+    ids.push(sp.im_end);
     ids.extend_from_slice(&nl);
 
     // 2. Reorder consecutive tool results and determine `preserve_thinking` cutoff.
@@ -381,16 +415,16 @@ pub fn encode_qwen4_chat_full(
         };
         match role {
             "system" | "user" => {
-                ids.push(QWEN4_IM_START);
+                ids.push(sp.im_start);
                 ids.extend_from_slice(&tok.encode_ordinary(&format!("{role}\n")));
-                push_content_tokens(tok, &mut ids, msg, false);
-                ids.push(QWEN4_IM_END);
+                push_content_tokens(tok, &sp, &mut ids, msg, false);
+                ids.push(sp.im_end);
                 ids.extend_from_slice(&nl);
             }
             "assistant" => {
-                ids.push(QWEN4_IM_START);
+                ids.push(sp.im_start);
                 ids.extend_from_slice(&tok.encode_ordinary("assistant\n"));
-                ids.push(QWEN4_THINK_START);
+                ids.push(sp.think_start);
                 let keep_think = last_user_idx.map_or(true, |lu| idx >= lu);
                 if keep_think {
                     if let Some(ref r) = msg.reasoning_content {
@@ -400,43 +434,43 @@ pub fn encode_qwen4_chat_full(
                         }
                     }
                 }
-                ids.push(QWEN4_THINK_END);
-                push_content_tokens(tok, &mut ids, msg, true);
+                ids.push(sp.think_end);
+                push_content_tokens(tok, &sp, &mut ids, msg, true);
                 for tc in &msg.tool_calls {
-                    push_tool_call_tokens(tok, &mut ids, tc);
+                    push_tool_call_tokens(tok, &sp, &mut ids, tc);
                 }
-                ids.push(QWEN4_IM_END);
+                ids.push(sp.im_end);
                 ids.extend_from_slice(&nl);
             }
             "tool" => {
-                ids.push(QWEN4_IM_START);
+                ids.push(sp.im_start);
                 ids.extend_from_slice(&tok.encode_ordinary("tool\n"));
-                push_content_tokens(tok, &mut ids, msg, false);
+                push_content_tokens(tok, &sp, &mut ids, msg, false);
                 ids.extend_from_slice(&nl);
-                ids.push(QWEN4_IM_END);
+                ids.push(sp.im_end);
                 ids.extend_from_slice(&nl);
             }
             other => {
                 // Defensive fallback for non-standard roles.
-                ids.push(QWEN4_IM_START);
+                ids.push(sp.im_start);
                 ids.extend_from_slice(&tok.encode_ordinary(&format!("{other}\n")));
-                push_content_tokens(tok, &mut ids, msg, false);
-                ids.push(QWEN4_IM_END);
+                push_content_tokens(tok, &sp, &mut ids, msg, false);
+                ids.push(sp.im_end);
                 ids.extend_from_slice(&nl);
             }
         }
     }
 
     // 3. Generation prompt: `<|im_start|>assistant\n<think>` (or `<think></think>` when effort=off).
-    ids.push(QWEN4_IM_START);
+    ids.push(sp.im_start);
     ids.extend_from_slice(&tok.encode_ordinary("assistant\n"));
-    ids.push(QWEN4_THINK_START);
+    ids.push(sp.think_start);
     let mut prefilled_tool_prefix = None;
     if !started_in_think {
-        ids.push(QWEN4_THINK_END);
+        ids.push(sp.think_end);
         if let Some(forced) = opts.forced_tool {
             // Structurally prefill `<tool_call>\n<function=NAME>\n` when thinking is disabled.
-            ids.push(QWEN4_TOOL_CALL_START);
+            ids.push(sp.tool_call_start);
             let prefix = format!("\n<function={forced}>\n");
             ids.extend_from_slice(&tok.encode_ordinary(&prefix));
             prefilled_tool_prefix = Some(prefix);

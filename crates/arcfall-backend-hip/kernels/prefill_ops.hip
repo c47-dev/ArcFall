@@ -1,4 +1,4 @@
-// SmallTide RDNA 4 (gfx1201) rows-batched kernels for chunked prefill (M tokens per launch).
+// ArcFall RDNA 4 (gfx1201) rows-batched kernels for chunked prefill (M tokens per launch).
 // Layouts are row-major with the token row outermost unless noted, so M = 1 reproduces the
 // single-token decode layouts exactly.
 
@@ -6,7 +6,7 @@
 // Batched F32 GEMM: Y[m, n] = sum_k X[m, k] * W[n, k]  (router, sinks, dyn conv taps)
 //    Grid: (ceil(N / 4), ceil(M / 8)), Block: 128 (1 warp per output column n)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_gemm_f32_rows(
+extern "C" __global__ void arcfall_gemm_f32_rows(
     float* __restrict__ y, const float* __restrict__ x, const float* __restrict__ w,
     uint32_t m_rows, uint32_t n_rows, uint32_t k_cols
 ) {
@@ -41,7 +41,7 @@ extern "C" __global__ void smalltide_gemm_f32_rows(
 //    blocks: [nb][M][H], cur: [M][H], queries: [nq][H], out: [nq][M][H]
 //    Grid: (nq, M), Block: 256
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_attn_res_mix_rows_f32(
+extern "C" __global__ void arcfall_attn_res_mix_rows_f32(
     float* __restrict__ out, const float* __restrict__ blocks, const float* __restrict__ cur,
     const float* __restrict__ queries, uint32_t num_blocks, uint32_t num_queries, uint32_t hidden,
     float eps, uint32_t normalize_values, uint32_t m_rows
@@ -104,7 +104,7 @@ extern "C" __global__ void smalltide_attn_res_mix_rows_f32(
 // (period = heads_per_row) and optional log-scaled tau of the row's position (global layers).
 //    Grid: (total_heads), Block: 128
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_head_l2_clip_rows_f32(
+extern "C" __global__ void arcfall_head_l2_clip_rows_f32(
     float* __restrict__ x, const float* __restrict__ scale, uint32_t total_heads, uint32_t head_dim,
     uint32_t heads_per_row, float threshold, uint32_t pos0, float tau_alpha, float tau_floor
 ) {
@@ -149,7 +149,7 @@ extern "C" __global__ void smalltide_head_l2_clip_rows_f32(
 //    Grid: (ceil(dim / 256), ceil(M / ST_SCONV_ROWS)), Block: 256
 // ---------------------------------------------------------------------------
 #define ST_SCONV_ROWS 16u
-extern "C" __global__ void smalltide_sconv_k4_rows_f32(
+extern "C" __global__ void arcfall_sconv_k4_rows_f32(
     float* __restrict__ out, float* __restrict__ state, const float* __restrict__ x,
     const float* __restrict__ weight, const float* __restrict__ dyn, uint32_t dim, uint32_t head_dim,
     uint32_t m_rows, uint32_t dyn_stride, float* __restrict__ hist
@@ -209,7 +209,7 @@ extern "C" __global__ void smalltide_sconv_k4_rows_f32(
 // FP8 KV store for M rows at positions pos0..pos0+M-1 (ring slot = pos % max_seq if local).
 //    k_in, v_in: [M][n_kv_heads][head_dim]; Grid: (n_kv_heads, M), Block: head_dim (128)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_kv_store_fp8_rows(
+extern "C" __global__ void arcfall_kv_store_fp8_rows(
     uint8_t* __restrict__ k_cache, float* __restrict__ k_scales, uint8_t* __restrict__ v_cache,
     float* __restrict__ v_scales, const float* __restrict__ k_in, const float* __restrict__ v_in,
     uint32_t n_kv_heads, uint32_t max_seq, uint32_t head_dim, uint32_t pos0, uint32_t is_local,
@@ -250,7 +250,7 @@ extern "C" __global__ void smalltide_kv_store_fp8_rows(
 //    Row t is position p = pos0 + t; keys [max(0, p+1-window), p] (window = 0 -> all of [0, p]).
 //    Grid: (n_kv_heads, M), Block: 128 (4 warps stride over keys, 3 GQA q heads per block)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_attn_prefill_fp8(
+extern "C" __global__ void arcfall_attn_prefill_fp8(
     float* __restrict__ out, const float* __restrict__ q, const uint8_t* __restrict__ k_cache,
     const float* __restrict__ k_scales, const uint8_t* __restrict__ v_cache, const float* __restrict__ v_scales,
     const float* __restrict__ rel_table, const float* __restrict__ sinks, uint32_t n_q_heads, uint32_t n_kv_heads,
@@ -350,7 +350,7 @@ extern "C" __global__ void smalltide_attn_prefill_fp8(
 // weights = score / sum * route_scale. route: [M][16] u32 = 8 ids then 8 f32 weights.
 //    Grid: M, Block: 128 (one thread per expert)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_router_topk8_rows(
+extern "C" __global__ void arcfall_router_topk8_rows(
     uint32_t* __restrict__ route, const float* __restrict__ logits, const float* __restrict__ bias,
     float route_scale, uint32_t row_stride_words
 ) {
@@ -401,7 +401,7 @@ extern "C" __global__ void smalltide_router_topk8_rows(
 // Loop controller prep for M rows: out[m] = [unit_rms(cur[m]), unit_rms(msg[m])]
 //    out: [M][2H]; Grid: (2, M), Block: 256
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_loop_control_prep_rows_f32(
+extern "C" __global__ void arcfall_loop_control_prep_rows_f32(
     float* __restrict__ out, const float* __restrict__ cur, const float* __restrict__ msg,
     uint32_t hidden, float eps
 ) {
@@ -494,7 +494,7 @@ __device__ __forceinline__ void moe_dot_mxfp8_multi(
 
 // Pass 1: mid[pair][r] = SiTU(gate_r . x[row], up_r . x[row]); w13 rows interleaved (2r gate, 2r+1 up).
 //   Grid: (n_work, ceil(I / (8 warps * 8 rows))), Block: 256
-extern "C" __global__ void smalltide_moe_w13_grouped(
+extern "C" __global__ void arcfall_moe_w13_grouped(
     float* __restrict__ mid, const float* __restrict__ x, const uint8_t* __restrict__ pool,
     const uint32_t* __restrict__ work, const uint32_t* __restrict__ pairs, uint64_t slab_stride,
     uint32_t hidden, uint32_t inter, float gate_cap, float up_cap
@@ -539,7 +539,7 @@ extern "C" __global__ void smalltide_moe_w13_grouped(
 
 // Pass 2: tmp[pair][h] = weight(pair) * (w2_h . mid[pair]).
 //   Grid: (n_work, ceil(H / (8 warps * 8 rows))), Block: 256
-extern "C" __global__ void smalltide_moe_w2_grouped(
+extern "C" __global__ void arcfall_moe_w2_grouped(
     float* __restrict__ tmp, const float* __restrict__ mid, const uint8_t* __restrict__ pool,
     const uint32_t* __restrict__ work, const uint32_t* __restrict__ pairs, const uint32_t* __restrict__ route,
     uint64_t slab_stride, uint32_t hidden, uint32_t inter
@@ -582,7 +582,7 @@ extern "C" __global__ void smalltide_moe_w2_grouped(
 
 // Pass 3: out[m][h] = sum_k tmp[m*8+k][h] (fixed order: deterministic).
 //   Grid: (ceil(H / 256), M), Block: 256
-extern "C" __global__ void smalltide_moe_reduce_rows(
+extern "C" __global__ void arcfall_moe_reduce_rows(
     float* __restrict__ out, const float* __restrict__ tmp, uint32_t hidden
 ) {
     uint32_t h = blockIdx.x * blockDim.x + threadIdx.x, m = blockIdx.y;
@@ -643,7 +643,7 @@ __device__ __forceinline__ st_half8 wmma_load_w8(uint32_t tag, const uint8_t* __
 
 // Pass 1: mid[pair][r] = SiTU(gate_r . x[row], up_r . x[row]); w13 rows interleaved (2r gate, 2r+1 up).
 //   Grid: (n_work, ceil(2I / 128)), Block: 256 (8 warps x 16 w13 rows)
-extern "C" __global__ void smalltide_moe_w13_grouped_wmma(
+extern "C" __global__ void arcfall_moe_w13_grouped_wmma(
     float* __restrict__ mid, const float* __restrict__ x, const uint8_t* __restrict__ pool,
     const uint32_t* __restrict__ work, const uint32_t* __restrict__ pairs, uint64_t slab_stride,
     uint32_t hidden, uint32_t inter, float gate_cap, float up_cap
@@ -691,7 +691,7 @@ extern "C" __global__ void smalltide_moe_w13_grouped_wmma(
 
 // Pass 2: tmp[pair][h] = weight(pair) * (w2_h . mid[pair]).
 //   Grid: (n_work, ceil(H / 128)), Block: 256 (8 warps x 16 hidden rows)
-extern "C" __global__ void smalltide_moe_w2_grouped_wmma(
+extern "C" __global__ void arcfall_moe_w2_grouped_wmma(
     float* __restrict__ tmp, const float* __restrict__ mid, const uint8_t* __restrict__ pool,
     const uint32_t* __restrict__ work, const uint32_t* __restrict__ pairs, const uint32_t* __restrict__ route,
     uint64_t slab_stride, uint32_t hidden, uint32_t inter
@@ -740,7 +740,7 @@ extern "C" __global__ void smalltide_moe_w2_grouped_wmma(
 // 4 with every load of the 4 steps issued before the 4 WMMAs (latency hiding), dtype branch
 // hoisted out of the loop.
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_f32_to_f16(_Float16* __restrict__ out, const float* __restrict__ in, uint32_t n) {
+extern "C" __global__ void arcfall_f32_to_f16(_Float16* __restrict__ out, const float* __restrict__ in, uint32_t n) {
     uint32_t i = (blockIdx.x * blockDim.x + threadIdx.x) * 4u;
     if (i + 3u < n) {
         float4 v = reinterpret_cast<const float4*>(in)[i >> 2];
@@ -779,6 +779,736 @@ __device__ __forceinline__ st_half8 wmma_mxfp8_frag(uint2 w, float s) {
 
 __device__ __forceinline__ st_half8 as_half8(uint4 v) {
     return __builtin_bit_cast(st_half8, v);
+}
+
+__device__ __forceinline__ st_half8 f32x8_to_half8(const float* __restrict__ p) {
+    float4 v0 = *reinterpret_cast<const float4*>(p);
+    float4 v1 = *reinterpret_cast<const float4*>(p + 4);
+    st_half8 h;
+    h[0] = (_Float16)v0.x; h[1] = (_Float16)v0.y; h[2] = (_Float16)v0.z; h[3] = (_Float16)v0.w;
+    h[4] = (_Float16)v1.x; h[5] = (_Float16)v1.y; h[6] = (_Float16)v1.z; h[7] = (_Float16)v1.w;
+    return h;
+}
+
+// Dense NVFP4 (ModelOpt group-16) RDNA 4 WMMA GEMM:
+//   - M <= 16: ZERO __syncthreads()! Direct L1/L2 x16 reads + 1x2 tile/warp (16x128/block).
+//   - M >  16: Exact ArcFall 64x128 LDS-tiled WMMA (`s_a[64][40]` + `s_b[128][40]`, 2x4=8 WMMA/warp,
+//              weights decoded ONCE per 64 rows!) -> Grid (ceil(N/128), ceil(M/64), 1), Block 128.
+extern "C" __global__ void arcfall_gemm_nvfp4_wmma_f32(
+    float* __restrict__ y,
+    const _Float16* __restrict__ x16,
+    const uint8_t* __restrict__ w_packed, // [N, K/2]
+    const uint8_t* __restrict__ w_scales, // [N, K/16] FP8 E4M3FN
+    float outer_scale,
+    uint32_t batch_size,
+    uint32_t n_rows,
+    uint32_t k_cols
+) {
+    uint32_t tid = threadIdx.x;
+    uint32_t warp = tid >> 5;
+    uint32_t l = tid & 31u;
+    uint32_t ln = l & 15u;
+    uint32_t kh = l >> 4;
+    const uint4 zero4 = make_uint4(0u, 0u, 0u, 0u);
+    size_t w_stride = k_cols >> 1;
+    size_t s_stride = k_cols >> 4;
+
+    if (batch_size <= 16u) {
+        uint32_t n0 = (blockIdx.x * 4u + warp) * 32u;
+        uint32_t n_a = n0 + ln;
+        uint32_t n_b = n0 + 16u + ln;
+        bool vn0 = n_a < n_rows;
+        bool vn1 = n_b < n_rows;
+        bool vm0 = ln < batch_size;
+        const uint4* xr0 = vm0 ? reinterpret_cast<const uint4*>(x16 + static_cast<size_t>(ln) * k_cols) : nullptr;
+        const uint8_t* wr0 = vn0 ? (w_packed + static_cast<size_t>(n_a) * w_stride) : nullptr;
+        const uint8_t* wr1 = vn1 ? (w_packed + static_cast<size_t>(n_b) * w_stride) : nullptr;
+        const uint8_t* sr0 = vn0 ? (w_scales + static_cast<size_t>(n_a) * s_stride) : nullptr;
+        const uint8_t* sr1 = vn1 ? (w_scales + static_cast<size_t>(n_b) * s_stride) : nullptr;
+        uint32_t hoff = (kh != 0u) ? 32u : 0u;
+        st_float8 c0 = {}, c1 = {};
+        for (uint32_t k = 0u; k < k_cols; k += 64u) {
+            uint32_t base = k + hoff;
+            uint32_t a_off = base >> 3;
+            uint4 av0 = vm0 ? xr0[a_off + 0u] : zero4;
+            uint4 av1 = vm0 ? xr0[a_off + 1u] : zero4;
+            uint4 av2 = vm0 ? xr0[a_off + 2u] : zero4;
+            uint4 av3 = vm0 ? xr0[a_off + 3u] : zero4;
+            uint4 wv0 = vn0 ? *reinterpret_cast<const uint4*>(wr0 + (base >> 1)) : zero4;
+            uint4 wv1 = vn1 ? *reinterpret_cast<const uint4*>(wr1 + (base >> 1)) : zero4;
+            float s00 = vn0 ? decode_fp8_e4m3fn(sr0[base >> 4]) : 0.0f;
+            float s01 = vn0 ? decode_fp8_e4m3fn(sr0[(base >> 4) + 1u]) : 0.0f;
+            float s10 = vn1 ? decode_fp8_e4m3fn(sr1[base >> 4]) : 0.0f;
+            float s11 = vn1 ? decode_fp8_e4m3fn(sr1[(base >> 4) + 1u]) : 0.0f;
+            st_half8 a0 = as_half8(av0), a1 = as_half8(av1), a2 = as_half8(av2), a3 = as_half8(av3);
+            c0 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a0, wmma_nvfp4_frag(wv0.x, s00), c0);
+            c1 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a0, wmma_nvfp4_frag(wv1.x, s10), c1);
+            c0 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a1, wmma_nvfp4_frag(wv0.y, s00), c0);
+            c1 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a1, wmma_nvfp4_frag(wv1.y, s10), c1);
+            c0 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a2, wmma_nvfp4_frag(wv0.z, s01), c0);
+            c1 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a2, wmma_nvfp4_frag(wv1.z, s11), c1);
+            c0 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a3, wmma_nvfp4_frag(wv0.w, s01), c0);
+            c1 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a3, wmma_nvfp4_frag(wv1.w, s11), c1);
+        }
+        #pragma unroll
+        for (uint32_t i = 0u; i < 8u; ++i) {
+            uint32_t m = kh * 8u + i;
+            if (m < batch_size) {
+                if (vn0) y[static_cast<size_t>(m) * n_rows + n_a] = c0[i] * outer_scale;
+                if (vn1) y[static_cast<size_t>(m) * n_rows + n_b] = c1[i] * outer_scale;
+            }
+        }
+    } else {
+        // Exact ArcFall 64M x 128N LDS-tiled WMMA (matches arcfall_gemm_fp8_rows_wmma_x16_lds!)
+        uint32_t wy = warp >> 1; // 0..1 (32M per warp)
+        uint32_t wx = warp & 1u; // 0..1 (64N per warp)
+        uint32_t m0 = blockIdx.y * 64u;
+        uint32_t n0 = blockIdx.x * 128u;
+        if (m0 >= batch_size || n0 >= n_rows) return;
+
+        __shared__ __align__(16) _Float16 s_a[64][40];
+        __shared__ __align__(16) _Float16 s_b[128][40];
+
+        st_float8 c[2][4];
+        #pragma unroll
+        for (uint32_t g = 0u; g < 2u; ++g) {
+            #pragma unroll
+            for (uint32_t j = 0u; j < 4u; ++j) c[g][j] = (st_float8){};
+        }
+        uint32_t hoff = kh * 16u;
+        uint32_t gn = n0 + tid;
+        bool b_ok = gn < n_rows;
+        const uint8_t* wr = b_ok ? (w_packed + static_cast<size_t>(gn) * w_stride) : nullptr;
+        const uint8_t* sr = b_ok ? (w_scales + static_cast<size_t>(gn) * s_stride) : nullptr;
+
+        for (uint32_t k = 0u; k < k_cols; k += 32u) {
+            // 1. Load 64x32 FP16 activation tile into s_a (2 uint4/thread)
+            #pragma unroll
+            for (uint32_t pass = 0u; pass < 2u; ++pass) {
+                uint32_t idx = pass * 128u + tid;
+                uint32_t ar = idx >> 2;
+                uint32_t ac = (idx & 3u) << 3;
+                uint32_t gm = m0 + ar;
+                uint4 v = (gm < batch_size)
+                    ? *reinterpret_cast<const uint4*>(x16 + static_cast<size_t>(gm) * k_cols + k + ac)
+                    : zero4;
+                *reinterpret_cast<uint4*>(&s_a[ar][ac]) = v;
+            }
+            // 2. Load & decode 128x32 NVFP4 weight tile into s_b ONCE (1 row/thread = 1 uint4!)
+            uint4 wv = b_ok ? *reinterpret_cast<const uint4*>(wr + (k >> 1)) : zero4;
+            float s0 = b_ok ? decode_fp8_e4m3fn(sr[k >> 4]) : 0.0f;
+            float s1 = b_ok ? decode_fp8_e4m3fn(sr[(k >> 4) + 1u]) : 0.0f;
+            st_half8 h0 = wmma_nvfp4_frag(wv.x, s0);
+            st_half8 h1 = wmma_nvfp4_frag(wv.y, s0);
+            st_half8 h2 = wmma_nvfp4_frag(wv.z, s1);
+            st_half8 h3 = wmma_nvfp4_frag(wv.w, s1);
+            uint4 u0, u1, u2, u3;
+            __builtin_memcpy(&u0, &h0, 16); __builtin_memcpy(&u1, &h1, 16);
+            __builtin_memcpy(&u2, &h2, 16); __builtin_memcpy(&u3, &h3, 16);
+            *reinterpret_cast<uint4*>(&s_b[tid][0u])  = u0;
+            *reinterpret_cast<uint4*>(&s_b[tid][8u])  = u1;
+            *reinterpret_cast<uint4*>(&s_b[tid][16u]) = u2;
+            *reinterpret_cast<uint4*>(&s_b[tid][24u]) = u3;
+            __syncthreads();
+
+            // 3. Each warp computes 32M x 64N (16 WMMAs!) straight from LDS
+            st_half8 b0[4], b1[4];
+            #pragma unroll
+            for (uint32_t j = 0u; j < 4u; ++j) {
+                uint32_t br = wx * 64u + j * 16u + ln;
+                b0[j] = as_half8(*reinterpret_cast<const uint4*>(&s_b[br][hoff + 0u]));
+                b1[j] = as_half8(*reinterpret_cast<const uint4*>(&s_b[br][hoff + 8u]));
+            }
+            #pragma unroll
+            for (uint32_t g = 0u; g < 2u; ++g) {
+                uint32_t ar = wy * 32u + g * 16u + ln;
+                st_half8 a0 = as_half8(*reinterpret_cast<const uint4*>(&s_a[ar][hoff + 0u]));
+                st_half8 a1 = as_half8(*reinterpret_cast<const uint4*>(&s_a[ar][hoff + 8u]));
+                #pragma unroll
+                for (uint32_t j = 0u; j < 4u; ++j) {
+                    c[g][j] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a0, b0[j], c[g][j]);
+                    c[g][j] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a1, b1[j], c[g][j]);
+                }
+            }
+            __syncthreads();
+        }
+
+        uint32_t wm0 = m0 + wy * 32u;
+        uint32_t wn0 = n0 + wx * 64u;
+        #pragma unroll
+        for (uint32_t j = 0u; j < 4u; ++j) {
+            uint32_t n = wn0 + 16u * j + ln;
+            if (n >= n_rows) continue;
+            #pragma unroll
+            for (uint32_t g = 0u; g < 2u; ++g) {
+                #pragma unroll
+                for (uint32_t i = 0u; i < 8u; ++i) {
+                    uint32_t mm = wm0 + 16u * g + kh * 8u + i;
+                    if (mm < batch_size) y[static_cast<size_t>(mm) * n_rows + n] = c[g][j][i] * outer_scale;
+                }
+            }
+        }
+    }
+}
+
+// Fast 7-instruction symmetric 3-bit mid-riser Q3_0 direct-to-FP16 WMMA fragment decoder:
+//   Input: `m0` (4 bytes, 2-bit mags in bits [1:0] of each byte), `m1` (next 4 elems),
+//          `sg0`, `sg1` (sign bits in bit 7 of each byte), `_Float16 sc`.
+//   FP16 high bytes for {0.5, 1.5, 2.5, 3.5} = {0x38, 0x3E, 0x41, 0x43} (all low bytes == 0x00!).
+__device__ __forceinline__ st_half8 wmma_q3_fast(uint32_t m0, uint32_t m1, uint32_t sg0, uint32_t sg1, _Float16 sc) {
+    const uint32_t LUT = 0x43413E38u;
+    uint32_t h0 = __builtin_amdgcn_perm(0u, LUT, m0) | sg0;
+    uint32_t h1 = __builtin_amdgcn_perm(0u, LUT, m1) | sg1;
+    uint32_t p0 = __builtin_amdgcn_perm(0u, h0, 0x010C000Cu);
+    uint32_t p1 = __builtin_amdgcn_perm(0u, h0, 0x030C020Cu);
+    uint32_t p2 = __builtin_amdgcn_perm(0u, h1, 0x010C000Cu);
+    uint32_t p3 = __builtin_amdgcn_perm(0u, h1, 0x030C020Cu);
+    st_half8 b = __builtin_bit_cast(st_half8, make_uint4(p0, p1, p2, p3));
+    st_half8 sv = {sc, sc, sc, sc, sc, sc, sc, sc};
+    return b * sv;
+}
+
+// 16-row coalesced, byte-interleaved Q3_0 (3.5 bpw, group-32) RDNA 4 WMMA GEMM:
+//   - M <= 16: ZERO __syncthreads()! Direct L1/L2 x16 reads + 100% coalesced 128B/64B GDDR6 weight bursts!
+//   - M >  16: Exact ArcFall 64x128 LDS-tiled WMMA (`s_a[64][40]` + `s_b[128][40]`, 2x4=8 WMMA/warp,
+//              128B/64B coalesced weight bursts decoded ONCE per 64 rows!) -> Grid (ceil(N/128), ceil(M/64), 1).
+extern "C" __global__ void arcfall_gemm_q3_0_wmma_f32(
+    float* __restrict__ y,
+    const _Float16* __restrict__ x16,
+    const uint8_t* __restrict__ w_q3,      // [N/16, K/32, 192B] (128B uint2[16] + 64B u32[16])
+    const _Float16* __restrict__ scales,   // [N/16, K/32, 16]
+    uint32_t batch_size,
+    uint32_t n_rows,
+    uint32_t k_cols
+) {
+    uint32_t tid = threadIdx.x;
+    uint32_t warp = tid >> 5;
+    uint32_t l = tid & 31u;
+    uint32_t ln = l & 15u;
+    uint32_t kh = l >> 4;
+    size_t n_grp = k_cols >> 5;
+    const uint4 zero4 = make_uint4(0u, 0u, 0u, 0u);
+
+    if (batch_size <= 16u) {
+        uint32_t nt0 = (blockIdx.x * 4u + warp) * 2u;
+        uint32_t nt1 = nt0 + 1u;
+        uint32_t n_a = nt0 * 16u + ln;
+        uint32_t n_b = nt1 * 16u + ln;
+        bool vn0 = n_a < n_rows;
+        bool vn1 = n_b < n_rows;
+        bool vm0 = ln < batch_size;
+        const uint4* xr0 = vm0 ? reinterpret_cast<const uint4*>(x16 + static_cast<size_t>(ln) * k_cols) : nullptr;
+        const uint8_t* wt0 = vn0 ? (w_q3 + static_cast<size_t>(nt0) * n_grp * 192u) : nullptr;
+        const uint8_t* wt1 = vn1 ? (w_q3 + static_cast<size_t>(nt1) * n_grp * 192u) : nullptr;
+        const _Float16* st0 = vn0 ? (scales + static_cast<size_t>(nt0) * n_grp * 16u) : nullptr;
+        const _Float16* st1 = vn1 ? (scales + static_cast<size_t>(nt1) * n_grp * 16u) : nullptr;
+        uint32_t hoff = (kh != 0u) ? 32u : 0u;
+        st_float8 c0 = {}, c1 = {};
+        uint32_t k = 0u;
+        // 2x K-unrolled (128 K-elements/iter): overlaps 2nd block's 128B GDDR6 bursts with 1st block's 8 WMMAs!
+        for (; k + 128u <= k_cols; k += 128u) {
+            uint32_t g0_idx = (k >> 5) + kh;
+            uint32_t g1_idx = g0_idx + 2u;
+            uint32_t a0_off = (k + hoff) >> 3;
+            uint32_t a1_off = (k + 64u + hoff) >> 3;
+            const uint8_t* p0a = wt0 + static_cast<size_t>(g0_idx) * 192u;
+            const uint8_t* p0b = wt1 + static_cast<size_t>(g0_idx) * 192u;
+            const uint8_t* p1a = wt0 + static_cast<size_t>(g1_idx) * 192u;
+            const uint8_t* p1b = wt1 + static_cast<size_t>(g1_idx) * 192u;
+
+            uint2 lo0a = vn0 ? reinterpret_cast<const uint2*>(p0a)[ln] : make_uint2(0u, 0u);
+            uint32_t sg0a = vn0 ? reinterpret_cast<const uint32_t*>(p0a + 128u)[ln] : 0u;
+            _Float16 sc0a = vn0 ? st0[static_cast<size_t>(g0_idx) * 16u + ln] : (_Float16)0.0f;
+            uint2 lo0b = vn1 ? reinterpret_cast<const uint2*>(p0b)[ln] : make_uint2(0u, 0u);
+            uint32_t sg0b = vn1 ? reinterpret_cast<const uint32_t*>(p0b + 128u)[ln] : 0u;
+            _Float16 sc0b = vn1 ? st1[static_cast<size_t>(g0_idx) * 16u + ln] : (_Float16)0.0f;
+
+            uint2 lo1a = vn0 ? reinterpret_cast<const uint2*>(p1a)[ln] : make_uint2(0u, 0u);
+            uint32_t sg1a = vn0 ? reinterpret_cast<const uint32_t*>(p1a + 128u)[ln] : 0u;
+            _Float16 sc1a = vn0 ? st0[static_cast<size_t>(g1_idx) * 16u + ln] : (_Float16)0.0f;
+            uint2 lo1b = vn1 ? reinterpret_cast<const uint2*>(p1b)[ln] : make_uint2(0u, 0u);
+            uint32_t sg1b = vn1 ? reinterpret_cast<const uint32_t*>(p1b + 128u)[ln] : 0u;
+            _Float16 sc1b = vn1 ? st1[static_cast<size_t>(g1_idx) * 16u + ln] : (_Float16)0.0f;
+
+            uint4 av0 = vm0 ? xr0[a0_off + 0u] : zero4;
+            uint4 av1 = vm0 ? xr0[a0_off + 1u] : zero4;
+            uint4 av2 = vm0 ? xr0[a0_off + 2u] : zero4;
+            uint4 av3 = vm0 ? xr0[a0_off + 3u] : zero4;
+            uint4 bv0 = vm0 ? xr0[a1_off + 0u] : zero4;
+            uint4 bv1 = vm0 ? xr0[a1_off + 1u] : zero4;
+            uint4 bv2 = vm0 ? xr0[a1_off + 2u] : zero4;
+            uint4 bv3 = vm0 ? xr0[a1_off + 3u] : zero4;
+
+            st_half8 a0 = as_half8(av0);
+            c0 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a0, wmma_q3_fast(lo0a.x & 0x03030303u, (lo0a.x >> 2) & 0x03030303u, sg0a & 0x80808080u, (sg0a << 1) & 0x80808080u, sc0a), c0);
+            c1 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a0, wmma_q3_fast(lo0b.x & 0x03030303u, (lo0b.x >> 2) & 0x03030303u, sg0b & 0x80808080u, (sg0b << 1) & 0x80808080u, sc0b), c1);
+            st_half8 a1 = as_half8(av1);
+            c0 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a1, wmma_q3_fast((lo0a.x >> 4) & 0x03030303u, (lo0a.x >> 6) & 0x03030303u, (sg0a << 2) & 0x80808080u, (sg0a << 3) & 0x80808080u, sc0a), c0);
+            c1 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a1, wmma_q3_fast((lo0b.x >> 4) & 0x03030303u, (lo0b.x >> 6) & 0x03030303u, (sg0b << 2) & 0x80808080u, (sg0b << 3) & 0x80808080u, sc0b), c1);
+            st_half8 a2 = as_half8(av2);
+            c0 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a2, wmma_q3_fast(lo0a.y & 0x03030303u, (lo0a.y >> 2) & 0x03030303u, (sg0a << 4) & 0x80808080u, (sg0a << 5) & 0x80808080u, sc0a), c0);
+            c1 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a2, wmma_q3_fast(lo0b.y & 0x03030303u, (lo0b.y >> 2) & 0x03030303u, (sg0b << 4) & 0x80808080u, (sg0b << 5) & 0x80808080u, sc0b), c1);
+            st_half8 a3 = as_half8(av3);
+            c0 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a3, wmma_q3_fast((lo0a.y >> 4) & 0x03030303u, (lo0a.y >> 6) & 0x03030303u, (sg0a << 6) & 0x80808080u, (sg0a << 7) & 0x80808080u, sc0a), c0);
+            c1 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a3, wmma_q3_fast((lo0b.y >> 4) & 0x03030303u, (lo0b.y >> 6) & 0x03030303u, (sg0b << 6) & 0x80808080u, (sg0b << 7) & 0x80808080u, sc0b), c1);
+
+            st_half8 b0 = as_half8(bv0);
+            c0 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(b0, wmma_q3_fast(lo1a.x & 0x03030303u, (lo1a.x >> 2) & 0x03030303u, sg1a & 0x80808080u, (sg1a << 1) & 0x80808080u, sc1a), c0);
+            c1 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(b0, wmma_q3_fast(lo1b.x & 0x03030303u, (lo1b.x >> 2) & 0x03030303u, sg1b & 0x80808080u, (sg1b << 1) & 0x80808080u, sc1b), c1);
+            st_half8 b1 = as_half8(bv1);
+            c0 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(b1, wmma_q3_fast((lo1a.x >> 4) & 0x03030303u, (lo1a.x >> 6) & 0x03030303u, (sg1a << 2) & 0x80808080u, (sg1a << 3) & 0x80808080u, sc1a), c0);
+            c1 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(b1, wmma_q3_fast((lo1b.x >> 4) & 0x03030303u, (lo1b.x >> 6) & 0x03030303u, (sg1b << 2) & 0x80808080u, (sg1b << 3) & 0x80808080u, sc1b), c1);
+            st_half8 b2 = as_half8(bv2);
+            c0 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(b2, wmma_q3_fast(lo1a.y & 0x03030303u, (lo1a.y >> 2) & 0x03030303u, (sg1a << 4) & 0x80808080u, (sg1a << 5) & 0x80808080u, sc1a), c0);
+            c1 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(b2, wmma_q3_fast(lo1b.y & 0x03030303u, (lo1b.y >> 2) & 0x03030303u, (sg1b << 4) & 0x80808080u, (sg1b << 5) & 0x80808080u, sc1b), c1);
+            st_half8 b3 = as_half8(bv3);
+            c0 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(b3, wmma_q3_fast((lo1a.y >> 4) & 0x03030303u, (lo1a.y >> 6) & 0x03030303u, (sg1a << 6) & 0x80808080u, (sg1a << 7) & 0x80808080u, sc1a), c0);
+            c1 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(b3, wmma_q3_fast((lo1b.y >> 4) & 0x03030303u, (lo1b.y >> 6) & 0x03030303u, (sg1b << 6) & 0x80808080u, (sg1b << 7) & 0x80808080u, sc1b), c1);
+        }
+        for (; k < k_cols; k += 64u) {
+            uint32_t g = (k >> 5) + kh;
+            uint32_t a_off = (k + hoff) >> 3;
+            uint4 av0 = vm0 ? xr0[a_off + 0u] : zero4;
+            uint4 av1 = vm0 ? xr0[a_off + 1u] : zero4;
+            uint4 av2 = vm0 ? xr0[a_off + 2u] : zero4;
+            uint4 av3 = vm0 ? xr0[a_off + 3u] : zero4;
+            const uint8_t* g0 = wt0 + static_cast<size_t>(g) * 192u;
+            const uint8_t* g1 = wt1 + static_cast<size_t>(g) * 192u;
+            uint2 lo_a = vn0 ? reinterpret_cast<const uint2*>(g0)[ln] : make_uint2(0u, 0u);
+            uint32_t sg_a = vn0 ? reinterpret_cast<const uint32_t*>(g0 + 128u)[ln] : 0u;
+            _Float16 sc_a = vn0 ? st0[static_cast<size_t>(g) * 16u + ln] : (_Float16)0.0f;
+            uint2 lo_b = vn1 ? reinterpret_cast<const uint2*>(g1)[ln] : make_uint2(0u, 0u);
+            uint32_t sg_b = vn1 ? reinterpret_cast<const uint32_t*>(g1 + 128u)[ln] : 0u;
+            _Float16 sc_b = vn1 ? st1[static_cast<size_t>(g) * 16u + ln] : (_Float16)0.0f;
+
+            st_half8 a0 = as_half8(av0);
+            c0 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a0, wmma_q3_fast(lo_a.x & 0x03030303u, (lo_a.x >> 2) & 0x03030303u, sg_a & 0x80808080u, (sg_a << 1) & 0x80808080u, sc_a), c0);
+            c1 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a0, wmma_q3_fast(lo_b.x & 0x03030303u, (lo_b.x >> 2) & 0x03030303u, sg_b & 0x80808080u, (sg_b << 1) & 0x80808080u, sc_b), c1);
+            st_half8 a1 = as_half8(av1);
+            c0 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a1, wmma_q3_fast((lo_a.x >> 4) & 0x03030303u, (lo_a.x >> 6) & 0x03030303u, (sg_a << 2) & 0x80808080u, (sg_a << 3) & 0x80808080u, sc_a), c0);
+            c1 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a1, wmma_q3_fast((lo_b.x >> 4) & 0x03030303u, (lo_b.x >> 6) & 0x03030303u, (sg_b << 2) & 0x80808080u, (sg_b << 3) & 0x80808080u, sc_b), c1);
+            st_half8 a2 = as_half8(av2);
+            c0 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a2, wmma_q3_fast(lo_a.y & 0x03030303u, (lo_a.y >> 2) & 0x03030303u, (sg_a << 4) & 0x80808080u, (sg_a << 5) & 0x80808080u, sc_a), c0);
+            c1 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a2, wmma_q3_fast(lo_b.y & 0x03030303u, (lo_b.y >> 2) & 0x03030303u, (sg_b << 4) & 0x80808080u, (sg_b << 5) & 0x80808080u, sc_b), c1);
+            st_half8 a3 = as_half8(av3);
+            c0 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a3, wmma_q3_fast((lo_a.y >> 4) & 0x03030303u, (lo_a.y >> 6) & 0x03030303u, (sg_a << 6) & 0x80808080u, (sg_a << 7) & 0x80808080u, sc_a), c0);
+            c1 = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a3, wmma_q3_fast((lo_b.y >> 4) & 0x03030303u, (lo_b.y >> 6) & 0x03030303u, (sg_b << 6) & 0x80808080u, (sg_b << 7) & 0x80808080u, sc_b), c1);
+        }
+        #pragma unroll
+        for (uint32_t i = 0u; i < 8u; ++i) {
+            uint32_t m = kh * 8u + i;
+            if (m < batch_size) {
+                if (vn0) y[static_cast<size_t>(m) * n_rows + n_a] = c0[i];
+                if (vn1) y[static_cast<size_t>(m) * n_rows + n_b] = c1[i];
+            }
+        }
+    } else {
+        // Exact ArcFall 64M x 128N LDS-tiled WMMA (128 threads = 8 x 16-row coalesced Q3 tiles!)
+        uint32_t wy = warp >> 1; // 0..1 (32M per warp)
+        uint32_t wx = warp & 1u; // 0..1 (64N per warp)
+        uint32_t m0 = blockIdx.y * 64u;
+        uint32_t n0 = blockIdx.x * 128u;
+        if (m0 >= batch_size || n0 >= n_rows) return;
+
+        __shared__ __align__(16) _Float16 s_a[64][40];
+        __shared__ __align__(16) _Float16 s_b[128][40];
+
+        st_float8 c[2][4];
+        #pragma unroll
+        for (uint32_t g = 0u; g < 2u; ++g) {
+            #pragma unroll
+            for (uint32_t j = 0u; j < 4u; ++j) c[g][j] = (st_float8){};
+        }
+        uint32_t hoff = kh * 16u;
+        uint32_t nt_ld = (n0 >> 4) + (tid >> 4); // 8 coalesced 16-row tiles across 128 threads!
+        uint32_t ln_ld = tid & 15u;
+        bool b_ok = (n0 + tid) < n_rows;
+        const uint8_t* wt_ld = b_ok ? (w_q3 + static_cast<size_t>(nt_ld) * n_grp * 192u) : nullptr;
+        const _Float16* st_ld = b_ok ? (scales + static_cast<size_t>(nt_ld) * n_grp * 16u) : nullptr;
+
+        for (uint32_t k = 0u; k < k_cols; k += 32u) {
+            // 1. Load 64x32 FP16 activation tile into s_a (2 uint4/thread)
+            #pragma unroll
+            for (uint32_t pass = 0u; pass < 2u; ++pass) {
+                uint32_t idx = pass * 128u + tid;
+                uint32_t ar = idx >> 2;
+                uint32_t ac = (idx & 3u) << 3;
+                uint32_t gm = m0 + ar;
+                uint4 v = (gm < batch_size)
+                    ? *reinterpret_cast<const uint4*>(x16 + static_cast<size_t>(gm) * k_cols + k + ac)
+                    : zero4;
+                *reinterpret_cast<uint4*>(&s_a[ar][ac]) = v;
+            }
+            // 2. Load & decode 128x32 Q3_0 weight tile into s_b ONCE (100% coalesced 128B/64B bursts!)
+            uint32_t g = k >> 5;
+            const uint8_t* gp = wt_ld + static_cast<size_t>(g) * 192u;
+            uint2 lo = b_ok ? reinterpret_cast<const uint2*>(gp)[ln_ld] : make_uint2(0u, 0u);
+            uint32_t sg = b_ok ? reinterpret_cast<const uint32_t*>(gp + 128u)[ln_ld] : 0u;
+            _Float16 sc = b_ok ? st_ld[static_cast<size_t>(g) * 16u + ln_ld] : (_Float16)0.0f;
+            st_half8 h0 = wmma_q3_fast(lo.x & 0x03030303u, (lo.x >> 2) & 0x03030303u, sg & 0x80808080u, (sg << 1) & 0x80808080u, sc);
+            st_half8 h1 = wmma_q3_fast((lo.x >> 4) & 0x03030303u, (lo.x >> 6) & 0x03030303u, (sg << 2) & 0x80808080u, (sg << 3) & 0x80808080u, sc);
+            st_half8 h2 = wmma_q3_fast(lo.y & 0x03030303u, (lo.y >> 2) & 0x03030303u, (sg << 4) & 0x80808080u, (sg << 5) & 0x80808080u, sc);
+            st_half8 h3 = wmma_q3_fast((lo.y >> 4) & 0x03030303u, (lo.y >> 6) & 0x03030303u, (sg << 6) & 0x80808080u, (sg << 7) & 0x80808080u, sc);
+            uint4 u0, u1, u2, u3;
+            __builtin_memcpy(&u0, &h0, 16); __builtin_memcpy(&u1, &h1, 16);
+            __builtin_memcpy(&u2, &h2, 16); __builtin_memcpy(&u3, &h3, 16);
+            *reinterpret_cast<uint4*>(&s_b[tid][0u])  = u0;
+            *reinterpret_cast<uint4*>(&s_b[tid][8u])  = u1;
+            *reinterpret_cast<uint4*>(&s_b[tid][16u]) = u2;
+            *reinterpret_cast<uint4*>(&s_b[tid][24u]) = u3;
+            __syncthreads();
+
+            // 3. Each warp computes 32M x 64N (16 WMMAs!) straight from LDS
+            st_half8 b0[4], b1[4];
+            #pragma unroll
+            for (uint32_t j = 0u; j < 4u; ++j) {
+                uint32_t br = wx * 64u + j * 16u + ln;
+                b0[j] = as_half8(*reinterpret_cast<const uint4*>(&s_b[br][hoff + 0u]));
+                b1[j] = as_half8(*reinterpret_cast<const uint4*>(&s_b[br][hoff + 8u]));
+            }
+            #pragma unroll
+            for (uint32_t g2 = 0u; g2 < 2u; ++g2) {
+                uint32_t ar = wy * 32u + g2 * 16u + ln;
+                st_half8 a0 = as_half8(*reinterpret_cast<const uint4*>(&s_a[ar][hoff + 0u]));
+                st_half8 a1 = as_half8(*reinterpret_cast<const uint4*>(&s_a[ar][hoff + 8u]));
+                #pragma unroll
+                for (uint32_t j = 0u; j < 4u; ++j) {
+                    c[g2][j] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a0, b0[j], c[g2][j]);
+                    c[g2][j] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(a1, b1[j], c[g2][j]);
+                }
+            }
+            __syncthreads();
+        }
+
+        uint32_t wm0 = m0 + wy * 32u;
+        uint32_t wn0 = n0 + wx * 64u;
+        #pragma unroll
+        for (uint32_t j = 0u; j < 4u; ++j) {
+            uint32_t n = wn0 + 16u * j + ln;
+            if (n >= n_rows) continue;
+            #pragma unroll
+            for (uint32_t g2 = 0u; g2 < 2u; ++g2) {
+                #pragma unroll
+                for (uint32_t i = 0u; i < 8u; ++i) {
+                    uint32_t mm = wm0 + 16u * g2 + kh * 8u + i;
+                    if (mm < batch_size) y[static_cast<size_t>(mm) * n_rows + n] = c[g2][j][i];
+                }
+            }
+        }
+    }
+}
+
+typedef int st_int2 __attribute__((ext_vector_type(2)));
+
+// 2-instruction Q3_0 ({0.5, 1.5, 2.5, 3.5} -> exact OCP FP8 E4M3FN {0x30, 0x3C, 0x42, 0x46} | sign)
+__device__ __forceinline__ uint32_t q3_4_to_fp8(uint32_t mag4, uint32_t sgn4) {
+    return __builtin_amdgcn_perm(0u, 0x46423C30u, mag4) | sgn4;
+}
+
+// 4-instruction NVFP4 ({0, 0.5, 1, 1.5, 2, 3, 4, 6} -> exact OCP FP8 E4M3FN {0x00, 0x30, 0x38, 0x3C, 0x40, 0x44, 0x48, 0x4C} | sign)
+__device__ __forceinline__ uint32_t nvfp4_4_to_fp8(uint32_t nib4_16b) {
+    uint32_t sel = (nib4_16b & 7u)
+                 | (((nib4_16b >> 4) & 7u) << 8)
+                 | (((nib4_16b >> 8) & 7u) << 16)
+                 | (((nib4_16b >> 12) & 7u) << 24);
+    uint32_t sgn = ((nib4_16b & 0x0008u) << 4)
+                 | ((nib4_16b & 0x0080u) << 8)
+                 | ((nib4_16b & 0x0800u) << 12)
+                 | ((nib4_16b & 0x8000u) << 16);
+    return __builtin_amdgcn_perm(0x4C484440u, 0x3C383000u, sel) | sgn;
+}
+
+// RDNA 4 Native FP8xFP8 WMMA (195 TFLOPS = 2x FP16 WMMA!) for 16-row coalesced Q3_0 (3.5 bpw, group-32):
+//   - Decodes 128x64 Q3_0 weights directly to exact OCP FP8 E4M3FN in 2 instructions/4-weights!
+//   - Half the LDS barriers (`k += 64`), half the LDS traffic, 2x WMMA TFLOPS!
+//   Grid: (ceil(N/128), ceil(M/64), 1), Block: 128
+extern "C" __global__ void arcfall_gemm_q3_0_wmma_fp8_lds(
+    float* __restrict__ y,
+    const uint8_t* __restrict__ x8,
+    const float* __restrict__ x_scale,
+    const uint8_t* __restrict__ w_q3,
+    const _Float16* __restrict__ scales,
+    uint32_t m_rows,
+    uint32_t n_rows,
+    uint32_t k_cols
+) {
+    uint32_t tid = threadIdx.x;
+    uint32_t warp = tid >> 5;
+    uint32_t l = tid & 31u;
+    uint32_t nl = l & 15u;
+    uint32_t half_ = l >> 4;
+    uint32_t wy = warp >> 1;
+    uint32_t wx = warp & 1u;
+
+    uint32_t m0 = blockIdx.y * 64u;
+    uint32_t n0 = blockIdx.x * 128u;
+    if (m0 >= m_rows || n0 >= n_rows) return;
+
+    __shared__ __align__(16) uint8_t s_a[64][80];
+    __shared__ __align__(16) uint8_t s_b[128][80];
+    __shared__ float s_asc[64];
+    __shared__ float s_wsc[128][2];
+
+    st_float8 c[2][4];
+    #pragma unroll
+    for (uint32_t g = 0u; g < 2u; ++g) {
+        #pragma unroll
+        for (uint32_t j = 0u; j < 4u; ++j) c[g][j] = (st_float8){};
+    }
+
+    const uint4 zero4 = make_uint4(0u, 0u, 0u, 0u);
+    const uint32_t k_blks = k_cols >> 6;
+    const size_t n_grp = k_cols >> 5;
+    const uint32_t hoff = half_ * 16u;
+
+    uint32_t nt_ld = (n0 >> 4) + (tid >> 4);
+    uint32_t ln_ld = tid & 15u;
+    bool b_ok = (n0 + tid) < n_rows;
+    const uint8_t* wt_ld = b_ok ? (w_q3 + static_cast<size_t>(nt_ld) * n_grp * 192u) : nullptr;
+    const _Float16* st_ld = b_ok ? (scales + static_cast<size_t>(nt_ld) * n_grp * 16u) : nullptr;
+
+    for (uint32_t kb = 0u; kb < k_blks; ++kb) {
+        uint32_t k = kb << 6;
+        // 1. Load 64x64 FP8 activation tile + 64 block scales
+        #pragma unroll
+        for (uint32_t pass = 0u; pass < 2u; ++pass) {
+            uint32_t idx = pass * 128u + tid;
+            uint32_t ar = idx >> 2;
+            uint32_t ac = (idx & 3u) << 4;
+            uint32_t gm = m0 + ar;
+            *reinterpret_cast<uint4*>(&s_a[ar][ac]) = (gm < m_rows)
+                ? *reinterpret_cast<const uint4*>(x8 + static_cast<size_t>(gm) * k_cols + k + ac)
+                : zero4;
+        }
+        if (tid < 64u) {
+            uint32_t gm = m0 + tid;
+            s_asc[tid] = (gm < m_rows) ? x_scale[static_cast<size_t>(gm) * k_blks + kb] : 0.0f;
+        }
+        // 2. Load & decode 2 group-32 Q3_0 blocks (128x64) directly to FP8 in s_b + 2 scales in s_wsc!
+        #pragma unroll
+        for (uint32_t sub = 0u; sub < 2u; ++sub) {
+            uint32_t g_idx = (kb << 1) + sub;
+            const uint8_t* gp = wt_ld + static_cast<size_t>(g_idx) * 192u;
+            uint2 lo = b_ok ? reinterpret_cast<const uint2*>(gp)[ln_ld] : make_uint2(0u, 0u);
+            uint32_t sg = b_ok ? reinterpret_cast<const uint32_t*>(gp + 128u)[ln_ld] : 0u;
+            s_wsc[tid][sub] = b_ok ? static_cast<float>(st_ld[static_cast<size_t>(g_idx) * 16u + ln_ld]) : 0.0f;
+            uint4 u0 = make_uint4(
+                q3_4_to_fp8(lo.x & 0x03030303u, sg & 0x80808080u),
+                q3_4_to_fp8((lo.x >> 2) & 0x03030303u, (sg << 1) & 0x80808080u),
+                q3_4_to_fp8((lo.x >> 4) & 0x03030303u, (sg << 2) & 0x80808080u),
+                q3_4_to_fp8((lo.x >> 6) & 0x03030303u, (sg << 3) & 0x80808080u)
+            );
+            uint4 u1 = make_uint4(
+                q3_4_to_fp8(lo.y & 0x03030303u, (sg << 4) & 0x80808080u),
+                q3_4_to_fp8((lo.y >> 2) & 0x03030303u, (sg << 5) & 0x80808080u),
+                q3_4_to_fp8((lo.y >> 4) & 0x03030303u, (sg << 6) & 0x80808080u),
+                q3_4_to_fp8((lo.y >> 6) & 0x03030303u, (sg << 7) & 0x80808080u)
+            );
+            *reinterpret_cast<uint4*>(&s_b[tid][sub * 32u + 0u])  = u0;
+            *reinterpret_cast<uint4*>(&s_b[tid][sub * 32u + 16u]) = u1;
+        }
+        __syncthreads();
+
+        // 3. Two 32-K sub-blocks: per-g p[4] keeps VGPRs <= 120 (2x occupancy = 2 waves/SIMD on RDNA 4!)
+        #pragma unroll
+        for (uint32_t sub = 0u; sub < 2u; ++sub) {
+            uint32_t koff = sub * 32u + hoff;
+            st_int2 b0[4], b1[4];
+            float wsc[4];
+            #pragma unroll
+            for (uint32_t j = 0u; j < 4u; ++j) {
+                uint32_t br = wx * 64u + j * 16u + nl;
+                uint4 wv = *reinterpret_cast<const uint4*>(&s_b[br][koff]);
+                b0[j] = (st_int2){ static_cast<int>(wv.x), static_cast<int>(wv.y) };
+                b1[j] = (st_int2){ static_cast<int>(wv.z), static_cast<int>(wv.w) };
+                wsc[j] = s_wsc[br][sub];
+            }
+            #pragma unroll
+            for (uint32_t g = 0u; g < 2u; ++g) {
+                uint32_t ar = wy * 32u + g * 16u + nl;
+                uint4 xv = *reinterpret_cast<const uint4*>(&s_a[ar][koff]);
+                st_int2 a0 = (st_int2){ static_cast<int>(xv.x), static_cast<int>(xv.y) };
+                st_int2 a1 = (st_int2){ static_cast<int>(xv.z), static_cast<int>(xv.w) };
+                st_float8 p[4];
+                #pragma unroll
+                for (uint32_t j = 0u; j < 4u; ++j) {
+                    p[j] = (st_float8){};
+                    p[j] = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a0, b0[j], p[j]);
+                    p[j] = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a1, b1[j], p[j]);
+                }
+                #pragma unroll
+                for (uint32_t i = 0u; i < 8u; ++i) {
+                    float a_s = s_asc[wy * 32u + 16u * g + half_ * 8u + i];
+                    #pragma unroll
+                    for (uint32_t j = 0u; j < 4u; ++j) {
+                        c[g][j][i] = fmaf(p[j][i], a_s * wsc[j], c[g][j][i]);
+                    }
+                }
+            }
+        }
+        __syncthreads();
+    }
+
+    uint32_t wm0 = m0 + wy * 32u;
+    uint32_t wn0 = n0 + wx * 64u;
+    #pragma unroll
+    for (uint32_t j = 0u; j < 4u; ++j) {
+        uint32_t n = wn0 + 16u * j + nl;
+        if (n >= n_rows) continue;
+        #pragma unroll
+        for (uint32_t g = 0u; g < 2u; ++g) {
+            #pragma unroll
+            for (uint32_t i = 0u; i < 8u; ++i) {
+                uint32_t mm = wm0 + 16u * g + half_ * 8u + i;
+                if (mm < m_rows) y[static_cast<size_t>(mm) * n_rows + n] = c[g][j][i];
+            }
+        }
+    }
+}
+
+// RDNA 4 Native FP8xFP8 WMMA (195 TFLOPS = 2x FP16 WMMA!) for ModelOpt NVFP4 (group-16):
+//   Grid: (ceil(N/128), ceil(M/64), 1), Block: 128
+extern "C" __global__ void arcfall_gemm_nvfp4_wmma_fp8_lds(
+    float* __restrict__ y,
+    const uint8_t* __restrict__ x8,
+    const float* __restrict__ x_scale,
+    const uint8_t* __restrict__ w_packed,
+    const uint8_t* __restrict__ w_scales,
+    float outer_scale,
+    uint32_t m_rows,
+    uint32_t n_rows,
+    uint32_t k_cols
+) {
+    uint32_t tid = threadIdx.x;
+    uint32_t warp = tid >> 5;
+    uint32_t l = tid & 31u;
+    uint32_t nl = l & 15u;
+    uint32_t half_ = l >> 4;
+    uint32_t wy = warp >> 1;
+    uint32_t wx = warp & 1u;
+
+    uint32_t m0 = blockIdx.y * 64u;
+    uint32_t n0 = blockIdx.x * 128u;
+    if (m0 >= m_rows || n0 >= n_rows) return;
+
+    __shared__ __align__(16) uint8_t s_a[64][80];
+    __shared__ __align__(16) uint8_t s_b[128][80];
+    __shared__ float s_asc[64];
+    __shared__ float s_wsc[128][4];
+
+    st_float8 c[2][4];
+    #pragma unroll
+    for (uint32_t g = 0u; g < 2u; ++g) {
+        #pragma unroll
+        for (uint32_t j = 0u; j < 4u; ++j) c[g][j] = (st_float8){};
+    }
+
+    const uint4 zero4 = make_uint4(0u, 0u, 0u, 0u);
+    const uint32_t k_blks = k_cols >> 6;
+    const size_t w_row_bytes = k_cols >> 1;
+    const size_t s_row_bytes = k_cols >> 4;
+    const uint32_t gn_ld = n0 + tid;
+    const bool b_ok = gn_ld < n_rows;
+    const uint8_t* wr = b_ok ? (w_packed + static_cast<size_t>(gn_ld) * w_row_bytes) : nullptr;
+    const uint8_t* sr = b_ok ? (w_scales + static_cast<size_t>(gn_ld) * s_row_bytes) : nullptr;
+    const uint32_t hoff8 = half_ * 8u;
+
+    for (uint32_t kb = 0u; kb < k_blks; ++kb) {
+        uint32_t k = kb << 6;
+        // 1. Load 64x64 FP8 activation tile + 64 block scales
+        #pragma unroll
+        for (uint32_t pass = 0u; pass < 2u; ++pass) {
+            uint32_t idx = pass * 128u + tid;
+            uint32_t ar = idx >> 2;
+            uint32_t ac = (idx & 3u) << 4;
+            uint32_t gm = m0 + ar;
+            *reinterpret_cast<uint4*>(&s_a[ar][ac]) = (gm < m_rows)
+                ? *reinterpret_cast<const uint4*>(x8 + static_cast<size_t>(gm) * k_cols + k + ac)
+                : zero4;
+        }
+        if (tid < 64u) {
+            uint32_t gm = m0 + tid;
+            s_asc[tid] = (gm < m_rows) ? x_scale[static_cast<size_t>(gm) * k_blks + kb] : 0.0f;
+        }
+        // 2. Load & decode 128x64 NVFP4 weights (32B = 2 uint4s/row) directly to FP8 + 4 group-16 scales
+        uint4 wv0 = b_ok ? *reinterpret_cast<const uint4*>(wr + (k >> 1)) : zero4;
+        uint4 wv1 = b_ok ? *reinterpret_cast<const uint4*>(wr + (k >> 1) + 16u) : zero4;
+        uint32_t sb = b_ok ? *reinterpret_cast<const uint32_t*>(sr + (k >> 4)) : 0u;
+        s_wsc[tid][0] = b_ok ? decode_fp8_e4m3fn(sb & 0xFFu) : 0.0f;
+        s_wsc[tid][1] = b_ok ? decode_fp8_e4m3fn((sb >> 8) & 0xFFu) : 0.0f;
+        s_wsc[tid][2] = b_ok ? decode_fp8_e4m3fn((sb >> 16) & 0xFFu) : 0.0f;
+        s_wsc[tid][3] = b_ok ? decode_fp8_e4m3fn((sb >> 24) & 0xFFu) : 0.0f;
+
+        *reinterpret_cast<uint4*>(&s_b[tid][0u]) = make_uint4(
+            nvfp4_4_to_fp8(wv0.x & 0xFFFFu), nvfp4_4_to_fp8(wv0.x >> 16),
+            nvfp4_4_to_fp8(wv0.y & 0xFFFFu), nvfp4_4_to_fp8(wv0.y >> 16)
+        );
+        *reinterpret_cast<uint4*>(&s_b[tid][16u]) = make_uint4(
+            nvfp4_4_to_fp8(wv0.z & 0xFFFFu), nvfp4_4_to_fp8(wv0.z >> 16),
+            nvfp4_4_to_fp8(wv0.w & 0xFFFFu), nvfp4_4_to_fp8(wv0.w >> 16)
+        );
+        *reinterpret_cast<uint4*>(&s_b[tid][32u]) = make_uint4(
+            nvfp4_4_to_fp8(wv1.x & 0xFFFFu), nvfp4_4_to_fp8(wv1.x >> 16),
+            nvfp4_4_to_fp8(wv1.y & 0xFFFFu), nvfp4_4_to_fp8(wv1.y >> 16)
+        );
+        *reinterpret_cast<uint4*>(&s_b[tid][48u]) = make_uint4(
+            nvfp4_4_to_fp8(wv1.z & 0xFFFFu), nvfp4_4_to_fp8(wv1.z >> 16),
+            nvfp4_4_to_fp8(wv1.w & 0xFFFFu), nvfp4_4_to_fp8(wv1.w >> 16)
+        );
+        __syncthreads();
+
+        // 3. Four 16-K sub-blocks: per-g p[4] keeps VGPRs <= 120 (2x occupancy = 2 waves/SIMD on RDNA 4!)
+        #pragma unroll
+        for (uint32_t sub = 0u; sub < 4u; ++sub) {
+            uint32_t koff = sub * 16u + hoff8;
+            st_int2 b0[4];
+            float wsc[4];
+            #pragma unroll
+            for (uint32_t j = 0u; j < 4u; ++j) {
+                uint32_t br = wx * 64u + j * 16u + nl;
+                uint2 wv = *reinterpret_cast<const uint2*>(&s_b[br][koff]);
+                b0[j] = (st_int2){ static_cast<int>(wv.x), static_cast<int>(wv.y) };
+                wsc[j] = s_wsc[br][sub];
+            }
+            #pragma unroll
+            for (uint32_t g = 0u; g < 2u; ++g) {
+                uint32_t ar = wy * 32u + g * 16u + nl;
+                uint2 xv = *reinterpret_cast<const uint2*>(&s_a[ar][koff]);
+                st_int2 a0 = (st_int2){ static_cast<int>(xv.x), static_cast<int>(xv.y) };
+                st_float8 p[4];
+                #pragma unroll
+                for (uint32_t j = 0u; j < 4u; ++j) {
+                    p[j] = (st_float8){};
+                    p[j] = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a0, b0[j], p[j]);
+                }
+                #pragma unroll
+                for (uint32_t i = 0u; i < 8u; ++i) {
+                    float a_s = s_asc[wy * 32u + 16u * g + half_ * 8u + i];
+                    #pragma unroll
+                    for (uint32_t j = 0u; j < 4u; ++j) {
+                        c[g][j][i] = fmaf(p[j][i], a_s * wsc[j], c[g][j][i]);
+                    }
+                }
+            }
+        }
+        __syncthreads();
+    }
+
+    uint32_t wm0 = m0 + wy * 32u;
+    uint32_t wn0 = n0 + wx * 64u;
+    #pragma unroll
+    for (uint32_t j = 0u; j < 4u; ++j) {
+        uint32_t n = wn0 + 16u * j + nl;
+        if (n >= n_rows) continue;
+        #pragma unroll
+        for (uint32_t g = 0u; g < 2u; ++g) {
+            #pragma unroll
+            for (uint32_t i = 0u; i < 8u; ++i) {
+                uint32_t mm = wm0 + 16u * g + half_ * 8u + i;
+                if (mm < m_rows) y[static_cast<size_t>(mm) * n_rows + n] = c[g][j][i] * outer_scale;
+            }
+        }
+    }
 }
 
 // c += A[16 x K] (f16 rows `ar`, this lane's row) x B[K x 16] (weight rows, this lane's column).
@@ -862,7 +1592,7 @@ __device__ __forceinline__ st_float8 wmma_dot_k(uint32_t tag, const _Float16* __
 }
 
 // Pass 1: mid16[pair][r] = SiTU(gate_r . x16[row], up_r . x16[row]).  Grid: (n_work, ceil(2I / 128)), Block: 256
-extern "C" __global__ void smalltide_moe_w13_grouped_wmma2(
+extern "C" __global__ void arcfall_moe_w13_grouped_wmma2(
     _Float16* __restrict__ mid16, const _Float16* __restrict__ x16, const uint8_t* __restrict__ pool,
     const uint32_t* __restrict__ work, const uint32_t* __restrict__ pairs, uint64_t slab_stride,
     uint32_t hidden, uint32_t inter, float gate_cap, float up_cap
@@ -905,7 +1635,7 @@ extern "C" __global__ void smalltide_moe_w13_grouped_wmma2(
 }
 
 // Pass 2: tmp[pair][h] = weight(pair) * (w2_h . mid16[pair]).  Grid: (n_work, ceil(H / 128)), Block: 256
-extern "C" __global__ void smalltide_moe_w2_grouped_wmma2(
+extern "C" __global__ void arcfall_moe_w2_grouped_wmma2(
     float* __restrict__ tmp, const _Float16* __restrict__ mid16, const uint8_t* __restrict__ pool,
     const uint32_t* __restrict__ work, const uint32_t* __restrict__ pairs, const uint32_t* __restrict__ route,
     uint64_t slab_stride, uint32_t hidden, uint32_t inter
@@ -966,7 +1696,7 @@ __device__ __forceinline__ const uint8_t* zc_slab_ptr(
     return pool + static_cast<size_t>(slot) * slab_stride;
 }
 
-extern "C" __global__ void smalltide_moe_w13_grouped_wmma2_zc(
+extern "C" __global__ void arcfall_moe_w13_grouped_wmma2_zc(
     _Float16* __restrict__ mid16, const _Float16* __restrict__ x16, const uint8_t* __restrict__ pool,
     const uint32_t* __restrict__ work, const uint32_t* __restrict__ pairs, uint64_t slab_stride,
     uint32_t hidden, uint32_t inter, float gate_cap, float up_cap,
@@ -1009,7 +1739,7 @@ extern "C" __global__ void smalltide_moe_w13_grouped_wmma2_zc(
     }
 }
 
-extern "C" __global__ void smalltide_moe_w2_grouped_wmma2_zc(
+extern "C" __global__ void arcfall_moe_w2_grouped_wmma2_zc(
     float* __restrict__ tmp, const _Float16* __restrict__ mid16, const uint8_t* __restrict__ pool,
     const uint32_t* __restrict__ work, const uint32_t* __restrict__ pairs, const uint32_t* __restrict__ route,
     uint64_t slab_stride, uint32_t hidden, uint32_t inter,
@@ -1053,7 +1783,7 @@ extern "C" __global__ void smalltide_moe_w2_grouped_wmma2_zc(
 // ---------------------------------------------------------------------------
 // Multi-M-tile WMMA grouped MoE for prefill: up to 64 (row, k) pairs per work item (1..=4 M-tiles
 // of 16), decoding every NVFP4/MXFP8 weight fragment ONCE across all active M-tiles.
-// Exact same K-order and WMMA arithmetic as `smalltide_moe_*_grouped_wmma2`.
+// Exact same K-order and WMMA arithmetic as `arcfall_moe_*_grouped_wmma2`.
 // ---------------------------------------------------------------------------
 #define ST_MOE_PAIRS_M64 64u
 
@@ -1181,7 +1911,7 @@ __device__ __forceinline__ void moe_w13_m64_body(
 
 // Pass 1 (m64): mid16[pair][r] = SiTU(gate_r . x16[row], up_r . x16[row]), up to 64 pairs/work-item.
 //   Grid: (n_work, ceil(2I / 128)), Block: 256
-extern "C" __global__ void smalltide_moe_w13_grouped_wmma_m64(
+extern "C" __global__ void arcfall_moe_w13_grouped_wmma_m64(
     _Float16* __restrict__ mid16, const _Float16* __restrict__ x16, const uint8_t* __restrict__ pool,
     const uint32_t* __restrict__ work, const uint32_t* __restrict__ pairs, uint64_t slab_stride,
     uint32_t hidden, uint32_t inter, float gate_cap, float up_cap
@@ -1248,7 +1978,7 @@ __device__ __forceinline__ void moe_w2_m64_body(
 
 // Pass 2 (m64): tmp[pair][h] = weight(pair) * (w2_h . mid16[pair]), up to 64 pairs/work-item.
 //   Grid: (n_work, ceil(H / 128)), Block: 256
-extern "C" __global__ void smalltide_moe_w2_grouped_wmma_m64(
+extern "C" __global__ void arcfall_moe_w2_grouped_wmma_m64(
     float* __restrict__ tmp, const _Float16* __restrict__ mid16, const uint8_t* __restrict__ pool,
     const uint32_t* __restrict__ work, const uint32_t* __restrict__ pairs, const uint32_t* __restrict__ route,
     uint64_t slab_stride, uint32_t hidden, uint32_t inter
@@ -1287,7 +2017,7 @@ extern "C" __global__ void smalltide_moe_w2_grouped_wmma_m64(
 }
 
 // ---------------------------------------------------------------------------
-// WMMA flash attention for prefill (same semantics as smalltide_attn_prefill_fp8).
+// WMMA flash attention for prefill (same semantics as arcfall_attn_prefill_fp8).
 // Block = 4 warps on one KV head and 16 query vectors (query vector qi = row t * g + head i of
 // the GQA group). Warps split the key range in 16-key tiles (tile j -> warp j % 4) and merge.
 // Per tile: S = Q K^T (8 WMMA over head_dim 128; FP8 K -> f16 exact, K scale applied to S),
@@ -1297,7 +2027,7 @@ extern "C" __global__ void smalltide_moe_w2_grouped_wmma_m64(
 // ---------------------------------------------------------------------------
 #define AW_WARPS 4u
 
-extern "C" __global__ void smalltide_attn_prefill_wmma(
+extern "C" __global__ void arcfall_attn_prefill_wmma(
     float* __restrict__ out, const float* __restrict__ q, const uint8_t* __restrict__ k_cache,
     const float* __restrict__ k_scales, const uint8_t* __restrict__ v_cache, const float* __restrict__ v_scales,
     const float* __restrict__ rel_table, const float* __restrict__ sinks, uint32_t n_q_heads, uint32_t n_kv_heads,
@@ -1499,7 +2229,7 @@ extern "C" __global__ void smalltide_attn_prefill_wmma(
 }
 
 // ---------------------------------------------------------------------------
-// V tiles for smalltide_attn_prefill_wmma_vt: the values of keys key_lo..=key_hi (key_lo a
+// V tiles for arcfall_attn_prefill_wmma_vt: the values of keys key_lo..=key_hi (key_lo a
 // multiple of 16) decoded to f16 once, dim-major per 16-key tile: vt16[tile][head][dim][16].
 // A prefill pass has ~190 query blocks per KV head and each of them needs every tile of its
 // window: decoding the tile inside the attention kernel repeats the same work that many times
@@ -1509,7 +2239,7 @@ extern "C" __global__ void smalltide_attn_prefill_wmma(
 //   Tile index: (ring slot of its first key) / 16 for a local ring (max_seq % 16 == 0), key / 16
 //   for a global cache.   Grid: (n_kv_heads, n_tiles), Block: 128 (one thread a dim)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_kv_v_tiles_f16(
+extern "C" __global__ void arcfall_kv_v_tiles_f16(
     uint4* __restrict__ vt16, const uint8_t* __restrict__ v_cache, const float* __restrict__ v_scales,
     uint32_t n_kv_heads, uint32_t max_seq, uint32_t window, uint32_t key_lo, uint32_t key_hi,
     const uint32_t* __restrict__ page_table, uint32_t v_q4
@@ -1544,8 +2274,8 @@ extern "C" __global__ void smalltide_kv_v_tiles_f16(
     dst[1] = __builtin_bit_cast(uint4, h[1]);
 }
 
-// The same as smalltide_attn_prefill_wmma, value for value, with the V tile read pre-decoded.
-extern "C" __global__ void smalltide_attn_prefill_wmma_vt(
+// The same as arcfall_attn_prefill_wmma, value for value, with the V tile read pre-decoded.
+extern "C" __global__ void arcfall_attn_prefill_wmma_vt(
     float* __restrict__ out, const float* __restrict__ q, const uint8_t* __restrict__ k_cache,
     const float* __restrict__ k_scales, const uint8_t* __restrict__ v_cache, const float* __restrict__ v_scales,
     const float* __restrict__ rel_table, const float* __restrict__ sinks, uint32_t n_q_heads, uint32_t n_kv_heads,
@@ -1672,7 +2402,7 @@ extern "C" __global__ void smalltide_attn_prefill_wmma_vt(
             for (uint32_t c = 0u; c < 8u; ++c) o[c][i] *= al;
             s_p[warp][mi][nl] = (_Float16)pv;
         }
-        // The V tile comes pre-decoded and pre-scaled (smalltide_kv_v_tiles_f16): [tile][head][dim][16 keys] f16,
+        // The V tile comes pre-decoded and pre-scaled (arcfall_kv_v_tiles_f16): [tile][head][dim][16 keys] f16,
         // so this lane's 8 keys of one dim are a single 16-byte load - no decode, no LDS staging.
         const uint4* vtile = vt16 + (static_cast<size_t>(ring0 >> 4) * n_kv_heads + kvh) * 256u;
         __builtin_amdgcn_wave_barrier();
@@ -1726,7 +2456,7 @@ extern "C" __global__ void smalltide_attn_prefill_wmma_vt(
 // Split-K WMMA flash attention for low-row speculative verify (rows <= 8): splits key tiles across
 // `num_splits` blocks in grid.z so all 64 CUs stay busy even when `ceil(rows * g / 16) == 1`.
 //   Grid: (n_kv_heads, ceil(rows * g / 16), num_splits), Block: 128
-extern "C" __global__ void smalltide_attn_prefill_wmma_split(
+extern "C" __global__ void arcfall_attn_prefill_wmma_split(
     float* __restrict__ part_o, float* __restrict__ part_m, float* __restrict__ part_l,
     const float* __restrict__ q, const uint8_t* __restrict__ k_cache,
     const float* __restrict__ k_scales, const uint8_t* __restrict__ v_cache, const float* __restrict__ v_scales,
@@ -1918,9 +2648,9 @@ extern "C" __global__ void smalltide_attn_prefill_wmma_split(
     }
 }
 
-// Reduces Split-K partials of smalltide_attn_prefill_wmma_split + sinks.
+// Reduces Split-K partials of arcfall_attn_prefill_wmma_split + sinks.
 //   Grid: (n_q_heads, rows, 1), Block: (32, 1, 1)
-extern "C" __global__ void smalltide_attn_prefill_wmma_reduce(
+extern "C" __global__ void arcfall_attn_prefill_wmma_reduce(
     float* __restrict__ out, const float* __restrict__ part_o, const float* __restrict__ part_m,
     const float* __restrict__ part_l, const float* __restrict__ sinks,
     uint32_t n_q_heads, uint32_t num_splits
@@ -1964,7 +2694,7 @@ __device__ __forceinline__ st_half8 fp8x8_to_half8(uint2 w) {
     return h;
 }
 
-extern "C" __global__ void smalltide_gemm_fp8_rows_wmma(
+extern "C" __global__ void arcfall_gemm_fp8_rows_wmma(
     float* __restrict__ y, const float* __restrict__ x, const uint8_t* __restrict__ w_fp8,
     const float* __restrict__ row_scale, uint32_t m_rows, uint32_t n_rows, uint32_t k_cols
 ) {
@@ -2019,13 +2749,13 @@ extern "C" __global__ void smalltide_gemm_fp8_rows_wmma(
     }
 }
 
-// smalltide_gemm_fp8_rows_wmma_x16: high-occupancy FP8 WMMA GEMM (`x` pre-converted to f16).
+// arcfall_gemm_fp8_rows_wmma_x16: high-occupancy FP8 WMMA GEMM (`x` pre-converted to f16).
 // 2 warps/block (64 threads) along M, each warp computes 2 M-tiles (32 rows) x 4 N-tiles (64 cols)
 // -> 64 M-rows x 64 N-cols per block. Keeps 4x activation reuse across N (fast at M = 1024) AND
 // launches 4x more M-blocks than 256-row blocks so M = 256 chunks saturate all 64 CUs.
 //   Grid: (ceil(N / 64), ceil(M / 64)), Block: 64
 #define ST_GEMM_RG 2u
-extern "C" __global__ void smalltide_gemm_fp8_rows_wmma_x16(
+extern "C" __global__ void arcfall_gemm_fp8_rows_wmma_x16(
     float* __restrict__ y, const _Float16* __restrict__ x, const uint8_t* __restrict__ w_fp8,
     const float* __restrict__ row_scale, uint32_t m_rows, uint32_t n_rows, uint32_t k_cols
 ) {
@@ -2098,7 +2828,7 @@ extern "C" __global__ void smalltide_gemm_fp8_rows_wmma_x16(
 // Cooperatively stages 64x32 `x16` (4 KB) and decodes 128x32 `w_fp8 -> f16` (8 KB) ONCE per block
 // in 15 KB padded LDS -> 2x fewer `x16` reads, 2x fewer `w_fp8` reads, 2x fewer FP8 decodes!
 //   Grid: (ceil(N / 128), ceil(M / 64), 1), Block: 128
-extern "C" __global__ void smalltide_gemm_fp8_rows_wmma_x16_lds(
+extern "C" __global__ void arcfall_gemm_fp8_rows_wmma_x16_lds(
     float* __restrict__ y, const _Float16* __restrict__ x, const uint8_t* __restrict__ w_fp8,
     const float* __restrict__ row_scale, uint32_t m_rows, uint32_t n_rows, uint32_t k_cols
 ) {
@@ -2254,12 +2984,12 @@ __device__ __forceinline__ void gemm_fp8_rows_wmma_x16_mid(
     }
 }
 
-extern "C" __global__ void smalltide_gemm_fp8_rows_wmma_x16_m32(
+extern "C" __global__ void arcfall_gemm_fp8_rows_wmma_x16_m32(
     float* __restrict__ y, const _Float16* __restrict__ x, const uint8_t* __restrict__ w_fp8,
     const float* __restrict__ row_scale, uint32_t m_rows, uint32_t n_rows, uint32_t k_cols
 ) { gemm_fp8_rows_wmma_x16_mid<2u>(y, x, w_fp8, row_scale, m_rows, n_rows, k_cols); }
 
-extern "C" __global__ void smalltide_gemm_fp8_rows_wmma_x16_m64(
+extern "C" __global__ void arcfall_gemm_fp8_rows_wmma_x16_m64(
     float* __restrict__ y, const _Float16* __restrict__ x, const uint8_t* __restrict__ w_fp8,
     const float* __restrict__ row_scale, uint32_t m_rows, uint32_t n_rows, uint32_t k_cols
 ) { gemm_fp8_rows_wmma_x16_mid<4u>(y, x, w_fp8, row_scale, m_rows, n_rows, k_cols); }
@@ -2270,7 +3000,7 @@ typedef int st_int2 __attribute__((ext_vector_type(2)));
 // 16 threads per 64-element block (each thread loads 1 float4 = 4 elements), 16 blocks per 256-thread workgroup.
 // Zero shared memory, zero barriers, 4 warp-shuffles only!
 //   Grid: (ceil((m_rows * (k_cols / 64)) / 16), 1, 1), Block: 256
-extern "C" __global__ void smalltide_f32_to_fp8_blk64(
+extern "C" __global__ void arcfall_f32_to_fp8_blk64(
     uint8_t* __restrict__ x8,
     float* __restrict__ x_scale,
     const float* __restrict__ x,
@@ -2301,7 +3031,7 @@ extern "C" __global__ void smalltide_f32_to_fp8_blk64(
 // Opt v14: LDS-Tiled 64M x 128N (4-warp, 128-thread) Per-Block-64 Native FP8xFP8 WMMA GEMM (195 TFLOPS!).
 // Zero weight dequant instructions, 2x tensor core throughput vs FP16 WMMA, half the LDS barriers (k+=64)!
 //   Grid: (ceil(N / 128), ceil(M / 64), 1), Block: 128
-extern "C" __global__ void smalltide_gemm_fp8_rows_wmma_fp8_lds(
+extern "C" __global__ void arcfall_gemm_fp8_rows_wmma_fp8_lds(
     float* __restrict__ y,
     const uint8_t* __restrict__ x8,
     const float* __restrict__ x_scale,
@@ -2323,8 +3053,8 @@ extern "C" __global__ void smalltide_gemm_fp8_rows_wmma_fp8_lds(
     uint32_t n0 = blockIdx.x * 128u;
     if (m0 >= m_rows || n0 >= n_rows) return;
 
-    __shared__ __align__(16) uint8_t s_a[64][72];
-    __shared__ __align__(16) uint8_t s_b[128][72];
+    __shared__ __align__(16) uint8_t s_a[64][80];
+    __shared__ __align__(16) uint8_t s_b[128][80];
     __shared__ float s_asc[64];
 
     st_float8 c[2][4];
@@ -2368,45 +3098,35 @@ extern "C" __global__ void smalltide_gemm_fp8_rows_wmma_fp8_lds(
         }
         __syncthreads();
 
-        // 3. Accumulate 64-K block via 4 native FP8xFP8 WMMAs per (g, j), then scale by s_asc!
-        st_float8 p[2][4];
+        // 3. Accumulate 64-K block via per-g p[4] (<= 120 VGPRs = 2x occupancy on RDNA 4!)
         #pragma unroll
         for (uint32_t g = 0u; g < 2u; ++g) {
+            st_float8 p[4];
             #pragma unroll
-            for (uint32_t j = 0u; j < 4u; ++j) p[g][j] = (st_float8){};
-        }
-        #pragma unroll
-        for (uint32_t ksub = 0u; ksub < 64u; ksub += 32u) {
-            uint32_t koff = ksub + hoff;
-            st_int2 b0[4], b1[4];
+            for (uint32_t j = 0u; j < 4u; ++j) p[j] = (st_float8){};
             #pragma unroll
-            for (uint32_t j = 0u; j < 4u; ++j) {
-                uint32_t br = wx * 64u + j * 16u + nl;
-                uint4 wv = *reinterpret_cast<const uint4*>(&s_b[br][koff]);
-                b0[j] = (st_int2){ static_cast<int>(wv.x), static_cast<int>(wv.y) };
-                b1[j] = (st_int2){ static_cast<int>(wv.z), static_cast<int>(wv.w) };
-            }
-            #pragma unroll
-            for (uint32_t g = 0u; g < 2u; ++g) {
+            for (uint32_t ksub = 0u; ksub < 64u; ksub += 32u) {
+                uint32_t koff = ksub + hoff;
                 uint32_t ar = wy * 32u + g * 16u + nl;
                 uint4 xv = *reinterpret_cast<const uint4*>(&s_a[ar][koff]);
                 st_int2 a0 = (st_int2){ static_cast<int>(xv.x), static_cast<int>(xv.y) };
                 st_int2 a1 = (st_int2){ static_cast<int>(xv.z), static_cast<int>(xv.w) };
                 #pragma unroll
                 for (uint32_t j = 0u; j < 4u; ++j) {
-                    p[g][j] = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a0, b0[j], p[g][j]);
-                    p[g][j] = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a1, b1[j], p[g][j]);
+                    uint32_t br = wx * 64u + j * 16u + nl;
+                    uint4 wv = *reinterpret_cast<const uint4*>(&s_b[br][koff]);
+                    st_int2 b0 = (st_int2){ static_cast<int>(wv.x), static_cast<int>(wv.y) };
+                    st_int2 b1 = (st_int2){ static_cast<int>(wv.z), static_cast<int>(wv.w) };
+                    p[j] = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a0, b0, p[j]);
+                    p[j] = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a1, b1, p[j]);
                 }
             }
-        }
-        #pragma unroll
-        for (uint32_t g = 0u; g < 2u; ++g) {
             #pragma unroll
             for (uint32_t i = 0u; i < 8u; ++i) {
                 float asc = s_asc[wy * 32u + 16u * g + half_ * 8u + i];
                 #pragma unroll
                 for (uint32_t j = 0u; j < 4u; ++j) {
-                    c[g][j][i] = fmaf(p[g][j][i], asc, c[g][j][i]);
+                    c[g][j][i] = fmaf(p[j][i], asc, c[g][j][i]);
                 }
             }
         }
@@ -2434,7 +3154,7 @@ extern "C" __global__ void smalltide_gemm_fp8_rows_wmma_fp8_lds(
 // Single-pass per-row F32 -> FP8 E4M3FN dynamic quantization using gfx12 hardware `v_cvt_pk_fp8_f32`.
 // Holds up to 8 float4s/thread (k_cols <= 8192) in registers so `x` is read from DRAM ONCE!
 //   Grid: (m_rows, 1, 1), Block: 256
-extern "C" __global__ void smalltide_f32_to_fp8_rows(
+extern "C" __global__ void arcfall_f32_to_fp8_rows(
     uint8_t* __restrict__ x8,
     float* __restrict__ x_scale,
     const float* __restrict__ x,
@@ -2514,7 +3234,7 @@ extern "C" __global__ void smalltide_f32_to_fp8_rows(
 // Native RDNA 4 (gfx12) FP8xFP8 WMMA GEMM (2x TFLOPS vs FP16 WMMA, 0 weight unpack, 2x smaller x!).
 // 2 warps/block along M, each warp computes 2 M-tiles (32 rows) x 4 N-tiles (64 cols) -> 64M x 64N/block.
 //   Grid: (ceil(N / 64), ceil(M / 64), 1), Block: 64
-extern "C" __global__ void smalltide_gemm_fp8_rows_wmma_fp8(
+extern "C" __global__ void arcfall_gemm_fp8_rows_wmma_fp8(
     float* __restrict__ y,
     const uint8_t* __restrict__ x8,
     const float* __restrict__ x_scale,
@@ -2606,7 +3326,7 @@ extern "C" __global__ void smalltide_gemm_fp8_rows_wmma_fp8(
 // Wide-N FP8xFP8 WMMA GEMM for narrow-N / large-K projections (e.g. `hc.down` N=256, K=8192):
 // 4 warps/block = 2 M-warps x 2 N-warps -> 32M x 128N/block (cuts x8 DRAM reads in half vs 64N!).
 //   Grid: (ceil(N / 128), ceil(M / 32), 1), Block: 128
-extern "C" __global__ void smalltide_gemm_fp8_rows_wmma_fp8_n128(
+extern "C" __global__ void arcfall_gemm_fp8_rows_wmma_fp8_n128(
     float* __restrict__ y,
     const uint8_t* __restrict__ x8,
     const float* __restrict__ x_scale,
@@ -2677,10 +3397,10 @@ extern "C" __global__ void smalltide_gemm_fp8_rows_wmma_fp8_n128(
     }
 }
 
-// Same arithmetic per output element as smalltide_gemm_fp8_rows_wmma (k order and WMMA steps
+// Same arithmetic per output element as arcfall_gemm_fp8_rows_wmma (k order and WMMA steps
 // identical), for m_rows <= 16: one warp per 32-column tile (2 N-tiles reuse A fragment, 2x K-unroll).
 //   Grid: (ceil(N / 256)), Block: 256
-extern "C" __global__ void smalltide_gemm_fp8_rows_wmma_small(
+extern "C" __global__ void arcfall_gemm_fp8_rows_wmma_small(
     float* __restrict__ y, const float* __restrict__ x, const uint8_t* __restrict__ w_fp8,
     const float* __restrict__ row_scale, uint32_t m_rows, uint32_t n_rows, uint32_t k_cols
 ) {
@@ -2790,7 +3510,7 @@ __device__ __forceinline__ void gemv_fp8_rows_impl(
     }
 }
 
-extern "C" __global__ void smalltide_gemv_fp8_rows(
+extern "C" __global__ void arcfall_gemv_fp8_rows(
     float* __restrict__ y, const float* __restrict__ x, const uint8_t* __restrict__ w_fp8,
     const float* __restrict__ row_scale, uint32_t m_rows, uint32_t n_rows, uint32_t k_cols
 ) {
@@ -2839,12 +3559,12 @@ extern "C" __global__ void smalltide_gemv_fp8_rows(
 
 // ---------------------------------------------------------------------------
 // Native BF16 multi-row kernels:
-//   - smalltide_gemv_bf16_rows             : 1..=8 rows bandwidth-bound BF16 GEMV
-//   - smalltide_gemm_bf16_rows_wmma_small  : <= 16 rows, 2 N-tiles/warp native BF16 WMMA
-//   - smalltide_gemm_bf16_rows_wmma_m32/64 : 17..=64 rows, 2 warps/block full-occupancy BF16 WMMA
-//   (> 64 rows uses smalltide_vit_gemm_bf16 in vision_ops.hip)
+//   - arcfall_gemv_bf16_rows             : 1..=8 rows bandwidth-bound BF16 GEMV
+//   - arcfall_gemm_bf16_rows_wmma_small  : <= 16 rows, 2 N-tiles/warp native BF16 WMMA
+//   - arcfall_gemm_bf16_rows_wmma_m32/64 : 17..=64 rows, 2 warps/block full-occupancy BF16 WMMA
+//   (> 64 rows uses arcfall_vit_gemm_bf16 in vision_ops.hip)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_gemv_bf16_rows(
+extern "C" __global__ void arcfall_gemv_bf16_rows(
     float* __restrict__ y, const float* __restrict__ x, const uint16_t* __restrict__ w_bf16,
     uint32_t m_rows, uint32_t n_rows, uint32_t k_cols
 ) {
@@ -2886,7 +3606,7 @@ extern "C" __global__ void smalltide_gemv_bf16_rows(
     }
 }
 
-extern "C" __global__ void smalltide_gemm_bf16_rows_wmma_small(
+extern "C" __global__ void arcfall_gemm_bf16_rows_wmma_small(
     float* __restrict__ y, const float* __restrict__ x, const uint16_t* __restrict__ w_bf16,
     uint32_t m_rows, uint32_t n_rows, uint32_t k_cols
 ) {
@@ -2990,12 +3710,12 @@ __device__ __forceinline__ void gemm_bf16_rows_wmma_mid(
     }
 }
 
-extern "C" __global__ void smalltide_gemm_bf16_rows_wmma_m32(
+extern "C" __global__ void arcfall_gemm_bf16_rows_wmma_m32(
     float* __restrict__ y, const float* __restrict__ x, const uint16_t* __restrict__ w_bf16,
     uint32_t m_rows, uint32_t n_rows, uint32_t k_cols
 ) { gemm_bf16_rows_wmma_mid<2u>(y, x, w_bf16, m_rows, n_rows, k_cols); }
 
-extern "C" __global__ void smalltide_gemm_bf16_rows_wmma_m64(
+extern "C" __global__ void arcfall_gemm_bf16_rows_wmma_m64(
     float* __restrict__ y, const float* __restrict__ x, const uint16_t* __restrict__ w_bf16,
     uint32_t m_rows, uint32_t n_rows, uint32_t k_cols
 ) { gemm_bf16_rows_wmma_mid<4u>(y, x, w_bf16, m_rows, n_rows, k_cols); }
@@ -3005,7 +3725,7 @@ extern "C" __global__ void smalltide_gemm_bf16_rows_wmma_m64(
 // first `keep` inputs (state after `keep` of the verified rows).
 //   entries: [n][4] u64 = (hist ptr, state ptr, dim, unused).  Grid: (n, ceil(maxdim / 256)), Block: 256
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_sconv_rewind(const uint64_t* __restrict__ entries, uint32_t keep) {
+extern "C" __global__ void arcfall_sconv_rewind(const uint64_t* __restrict__ entries, uint32_t keep) {
     const uint64_t* e = entries + static_cast<size_t>(blockIdx.x) * 4u;
     const float* hist = reinterpret_cast<const float*>(e[0]);
     float* state = reinterpret_cast<float*>(e[1]);
@@ -3018,7 +3738,7 @@ extern "C" __global__ void smalltide_sconv_rewind(const uint64_t* __restrict__ e
 
 // Parallel greedy argmax of `rows` rows of `n` f32:
 // Pass 1: Grid (16, rows, 1), Block 256 -> 16 (val, idx) partials per row.
-extern "C" __global__ void smalltide_argmax_rows_part(
+extern "C" __global__ void arcfall_argmax_rows_part(
     float* __restrict__ pval, uint32_t* __restrict__ pidx, const float* __restrict__ x, uint32_t n
 ) {
     uint32_t r = blockIdx.y;
@@ -3053,7 +3773,7 @@ extern "C" __global__ void smalltide_argmax_rows_part(
 }
 
 // Pass 2: Grid (rows, 1, 1), Block 32 -> reduces `nparts` (<= 32) partials per row into out[r].
-extern "C" __global__ void smalltide_argmax_rows_reduce(
+extern "C" __global__ void arcfall_argmax_rows_reduce(
     uint32_t* __restrict__ out, const float* __restrict__ pval, const uint32_t* __restrict__ pidx, uint32_t nparts
 ) {
     uint32_t r = blockIdx.x, l = threadIdx.x;
@@ -3070,7 +3790,7 @@ extern "C" __global__ void smalltide_argmax_rows_reduce(
 
 // Pass 2b: reduces `nparts` partials into `row_max[r]` and zeroes `counts[r]` for logits filtering.
 // Grid: (rows, 1, 1), Block: 32
-extern "C" __global__ void smalltide_argmax_rows_reduce_max(
+extern "C" __global__ void arcfall_argmax_rows_reduce_max(
     float* __restrict__ row_max, uint32_t* __restrict__ counts, const float* __restrict__ pval, uint32_t nparts
 ) {
     uint32_t r = blockIdx.x, l = threadIdx.x;
@@ -3086,7 +3806,7 @@ extern "C" __global__ void smalltide_argmax_rows_reduce_max(
 // Extracts all `(idx, val)` entries per row with `val >= row_max[r] - margin` into compact `[rows][cap]`
 // buffers (typically ~20-80 entries/row at T=0.6, shrinking verify D2H from 6.4 MB to 16 KB).
 // Grid: (ceil(n / 1024), rows, 1), Block: 256
-extern "C" __global__ void smalltide_logits_filter_rows(
+extern "C" __global__ void arcfall_logits_filter_rows(
     uint32_t* __restrict__ out_idx, float* __restrict__ out_val, uint32_t* __restrict__ counts,
     const float* __restrict__ row_max, const float* __restrict__ x, uint32_t n, float margin, uint32_t cap
 ) {
@@ -3112,7 +3832,7 @@ extern "C" __global__ void smalltide_logits_filter_rows(
 }
 
 // Greedy argmax of `rows` rows of `n` f32 each: out[r] = index (lowest on ties).  Grid: (rows), Block: 1024
-extern "C" __global__ void smalltide_argmax_rows(uint32_t* __restrict__ out, const float* __restrict__ x, uint32_t n) {
+extern "C" __global__ void arcfall_argmax_rows(uint32_t* __restrict__ out, const float* __restrict__ x, uint32_t n) {
     const float* row = x + static_cast<size_t>(blockIdx.x) * n;
     float bv = -3.402823466e+38f;
     uint32_t bi = 0xFFFFFFFFu;
@@ -3148,7 +3868,7 @@ extern "C" __global__ void smalltide_argmax_rows(uint32_t* __restrict__ out, con
 // (unused: n_pairs = 0, skipped by the WMMA kernels).  Grid: 1, Block: 32
 //   work: [64][4] u32 (slot, pair_start, n_pairs, 0), pairs: [64] u32
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_moe_group_rows(
+extern "C" __global__ void arcfall_moe_group_rows(
     uint32_t* __restrict__ work, uint32_t* __restrict__ pairs, const uint32_t* __restrict__ route,
     const uint32_t* __restrict__ slot_table, uint32_t rows
 ) {
@@ -3177,7 +3897,7 @@ extern "C" __global__ void smalltide_moe_group_rows(
 
 // out[r][h] = sum_k w_rk * renorm_r * tmp[r*8+k][h] over published experts (no conv / residual).
 //   Grid: (ceil(H / 256), rows), Block: 256
-extern "C" __global__ void smalltide_moe_post_rows(
+extern "C" __global__ void arcfall_moe_post_rows(
     float* __restrict__ out, const float* __restrict__ tmp, const uint32_t* __restrict__ slot_table,
     const uint32_t* __restrict__ route, uint32_t hidden
 ) {
@@ -3203,7 +3923,7 @@ extern "C" __global__ void smalltide_moe_post_rows(
 // once per block; 16 warps (one output row each) stream 16-byte weight chunks against it.
 //   Grid: (ceil(N / 16)), Block: 512
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_gemv_fp8_rows2(
+extern "C" __global__ void arcfall_gemv_fp8_rows2(
     float* __restrict__ y, const float* __restrict__ x, const uint8_t* __restrict__ w_fp8,
     const float* __restrict__ row_scale, uint32_t m_rows, uint32_t n_rows, uint32_t k_cols
 ) {
@@ -3250,7 +3970,7 @@ extern "C" __global__ void smalltide_gemv_fp8_rows2(
 }
 
 // Parallel expert grouping (replaces the single-thread plan): Grid 1, Block 64.
-extern "C" __global__ void smalltide_moe_group_rows2(
+extern "C" __global__ void arcfall_moe_group_rows2(
     uint32_t* __restrict__ work, uint32_t* __restrict__ pairs, const uint32_t* __restrict__ route,
     const uint32_t* __restrict__ slot_table, uint32_t rows
 ) {
@@ -3294,7 +4014,7 @@ extern "C" __global__ void smalltide_moe_group_rows2(
 
 // out[r][d] = RMSNorm(sum_t a_t * taps[t][r][d]) * w[d]   (taps: [4][tap_stride][D])
 //   Grid: rows, Block: 1024 (D <= 3072)
-extern "C" __global__ void smalltide_dspark_mix_rms(
+extern "C" __global__ void arcfall_dspark_mix_rms(
     float* __restrict__ out, const float* __restrict__ taps, uint32_t tap_stride, float a0, float a1, float a2, float a3,
     const float* __restrict__ w, uint32_t D, float eps
 ) {
@@ -3332,7 +4052,7 @@ extern "C" __global__ void smalltide_dspark_mix_rms(
 
 // Per-head RMSNorm (weight w[128]) + RoPE (neox halves, theta), in place: x[rows][nh][128] at
 // positions pos0 + row.   Grid: (nh, rows), Block: 64
-extern "C" __global__ void smalltide_dspark_head_norm_rope(
+extern "C" __global__ void arcfall_dspark_head_norm_rope(
     float* __restrict__ x, const float* __restrict__ w, uint32_t nh, uint32_t pos0, float log2_theta, float eps
 ) {
     __shared__ float red[2];
@@ -3355,7 +4075,7 @@ extern "C" __global__ void smalltide_dspark_head_norm_rope(
 
 // Context K/V store (f16): rows of k / v [rows][dim] at positions pos0.. (ring: slot = pos % ring).
 //   Grid: rows, Block: 256
-extern "C" __global__ void smalltide_dspark_ctx_store(
+extern "C" __global__ void arcfall_dspark_ctx_store(
     _Float16* __restrict__ kc, _Float16* __restrict__ vc, const float* __restrict__ k, const float* __restrict__ v,
     uint32_t pos0, uint32_t ring, uint32_t dim
 ) {
@@ -3371,7 +4091,7 @@ extern "C" __global__ void smalltide_dspark_ctx_store(
 // Drafter attention: query row r, head h over [context positions lo..P) | the nblk block rows
 // (non-causal). q [rows][nh*128], kb / vb [nblk][nkv*128], kc / vc f16 [slots][nkv*128].
 //   Grid: (nh, rows), Block: 256 (8 warps split the keys)
-extern "C" __global__ void smalltide_dspark_attn(
+extern "C" __global__ void arcfall_dspark_attn(
     float* __restrict__ out, const float* __restrict__ q, const float* __restrict__ kb, const float* __restrict__ vb,
     const _Float16* __restrict__ kc, const _Float16* __restrict__ vc, uint32_t P, uint32_t lo, uint32_t ring,
     uint32_t nh, uint32_t nkv, uint32_t nblk, float scale
@@ -3431,7 +4151,7 @@ extern "C" __global__ void smalltide_dspark_attn(
 }
 
 // out[i] = silu(g[i]) * u[i].   Grid: ceil(n / 256), Block: 256
-extern "C" __global__ void smalltide_silu_mul(float* __restrict__ out, const float* __restrict__ g, const float* __restrict__ u, uint32_t n) {
+extern "C" __global__ void arcfall_silu_mul(float* __restrict__ out, const float* __restrict__ g, const float* __restrict__ u, uint32_t n) {
     uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
     float x = g[i];
@@ -3440,7 +4160,7 @@ extern "C" __global__ void smalltide_silu_mul(float* __restrict__ out, const flo
 
 // Markov head input: z = [state(R) | w1[prev](R, bf16) | h(D) | f_rnn(D)]; prev = anchor at step 0,
 // else drafts[step - 1].   Grid: ceil((2R + 2D) / 256), Block: 256
-extern "C" __global__ void smalltide_dspark_z(
+extern "C" __global__ void arcfall_dspark_z(
     float* __restrict__ z, const float* __restrict__ state, const uint16_t* __restrict__ w1, const uint32_t* __restrict__ drafts,
     uint32_t step, uint32_t anchor, const float* __restrict__ h, const float* __restrict__ frnn, uint32_t R, uint32_t D
 ) {
@@ -3463,7 +4183,7 @@ extern "C" __global__ void smalltide_dspark_z(
 
 // Markov cell: raw = rnn_proj(z) (no bias yet): gate / cand / out chunks of R.
 //   Grid: ceil(R / 256), Block: 256
-extern "C" __global__ void smalltide_dspark_cell(
+extern "C" __global__ void arcfall_dspark_cell(
     float* __restrict__ state, float* __restrict__ latent, const float* __restrict__ raw, const float* __restrict__ bias, uint32_t R
 ) {
     uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -3476,7 +4196,7 @@ extern "C" __global__ void smalltide_dspark_cell(
 
 // Step logits y[v] = cap * tanh((base[v] + fold_b[v] + sum_r latent[r] fold[r][v]) / cap) for v < V,
 // block-wise argmax partials.   Grid: ceil(V / 256), Block: 256
-extern "C" __global__ void smalltide_dspark_logits_argmax(
+extern "C" __global__ void arcfall_dspark_logits_argmax(
     float* __restrict__ pmax, uint32_t* __restrict__ pidx, const float* __restrict__ base, const float* __restrict__ fold_b,
     const _Float16* __restrict__ fold, const float* __restrict__ latent, uint32_t V, uint32_t R, float cap
 ) {
@@ -3511,7 +4231,7 @@ extern "C" __global__ void smalltide_dspark_logits_argmax(
 }
 
 // drafts[step] = argmax over the partials.   Grid: 1, Block: 1024
-extern "C" __global__ void smalltide_dspark_argmax_final(
+extern "C" __global__ void arcfall_dspark_argmax_final(
     uint32_t* __restrict__ drafts, uint32_t step, const float* __restrict__ pmax, const uint32_t* __restrict__ pidx, uint32_t n
 ) {
     float bv = -3.402823466e+38f;
@@ -3549,7 +4269,7 @@ extern "C" __global__ void smalltide_dspark_argmax_final(
 
 // Quantizes fold[R][V] f32 -> fold_fp8[R][V_pad] E4M3FN + fold_scales[R] f32 (load time).
 //   Grid: (R, 1, 1), Block: (1024, 1, 1)
-extern "C" __global__ void smalltide_dspark_quant_fold_fp8(
+extern "C" __global__ void arcfall_dspark_quant_fold_fp8(
     uint8_t* __restrict__ dst, float* __restrict__ scales, const float* __restrict__ src,
     uint32_t V, uint32_t V_pad
 ) {
@@ -3596,7 +4316,7 @@ __device__ __forceinline__ void merge_top2(
 // Coalesced 4-vocab-per-thread FP8 fold matvec + block top-2 argmax (drops monotonic tanhf!).
 // Writes top-1 (pmax, pidx) and runner-up (pmax2) per block so final reduction outputs logit margin.
 //   Grid: (ceil(V / 1024), 1, 1), Block: (256, 1, 1)
-extern "C" __global__ void smalltide_dspark_logits_argmax_fp8(
+extern "C" __global__ void arcfall_dspark_logits_argmax_fp8(
     float* __restrict__ pmax, uint32_t* __restrict__ pidx, float* __restrict__ pmax2,
     const float* __restrict__ base,
     const float* __restrict__ fold_b, const uint8_t* __restrict__ fold_fp8,
@@ -3664,7 +4384,7 @@ extern "C" __global__ void smalltide_dspark_logits_argmax_fp8(
 
 // Final top-2 reduction: writes drafts[step] = top1_idx and margins[step] = top1_val - top2_val.
 //   Grid: (1, 1, 1), Block: (256, 1, 1)
-extern "C" __global__ void smalltide_dspark_argmax_final_margin(
+extern "C" __global__ void arcfall_dspark_argmax_final_margin(
     uint32_t* __restrict__ drafts, float* __restrict__ margins, uint32_t step,
     const float* __restrict__ pmax, const uint32_t* __restrict__ pidx, const float* __restrict__ pmax2, uint32_t n
 ) {
@@ -3697,7 +4417,7 @@ extern "C" __global__ void smalltide_dspark_argmax_final_margin(
 // Fused Markov RNN step: gathers [state | bf16(w1[prev])] into LDS, multiplies by f16 W_dyn
 // [3R x 2R] (786 KB in L2), adds precomputed (frnn_proj + rnn_b) and hb_proj[step], updates state/latent.
 //   Grid: (ceil(R / 8), 1, 1), Block: (256, 1, 1) (8 warps, 1 warp per output i in 0..R)
-extern "C" __global__ void smalltide_dspark_rnn_step(
+extern "C" __global__ void arcfall_dspark_rnn_step(
     float* __restrict__ state, float* __restrict__ latent, const uint16_t* __restrict__ w1,
     const uint32_t* __restrict__ drafts, uint32_t step, uint32_t anchor,
     const _Float16* __restrict__ w_dyn, const float* __restrict__ frnn_proj,
@@ -3747,7 +4467,7 @@ extern "C" __global__ void smalltide_dspark_rnn_step(
 // Context K/V store (FP8 E4M3FN + per-head-pos f32 scales): rows of k / v [rows][nkv*128].
 // `page_table` (nullable): the sequence's pages in the shared KV pool (see kv_phys).
 //   Grid: (rows, nkv, 1), Block: (128, 1, 1)
-extern "C" __global__ void smalltide_dspark_ctx_store_fp8(
+extern "C" __global__ void arcfall_dspark_ctx_store_fp8(
     uint8_t* __restrict__ kc, float* __restrict__ ks, uint8_t* __restrict__ vc, float* __restrict__ vs,
     const float* __restrict__ k, const float* __restrict__ v, uint32_t pos0, uint32_t ring, uint32_t nkv,
     uint32_t v_q4, const uint32_t* __restrict__ page_table
@@ -3784,7 +4504,7 @@ extern "C" __global__ void smalltide_dspark_ctx_store_fp8(
 // each warp computes all 3 GQA query heads against LDS-staged 16-token FP8 K/V tiles (48x less KV
 // traffic than per-(head,row) f16 attention!). When num_splits == 1 writes directly to `out`.
 //   Grid: (nkv, num_splits, 1), Block: (256, 1, 1)   (nh = 3 * nkv, nblk = 8)
-extern "C" __global__ void smalltide_dspark_attn_fp8_split(
+extern "C" __global__ void arcfall_dspark_attn_fp8_split(
     float* __restrict__ out, float* __restrict__ part_o, float* __restrict__ part_m, float* __restrict__ part_l,
     const float* __restrict__ q, const float* __restrict__ kb, const float* __restrict__ vb,
     const uint8_t* __restrict__ kc, const float* __restrict__ ks,
@@ -3919,8 +4639,8 @@ extern "C" __global__ void smalltide_dspark_attn_fp8_split(
     }
 }
 
-// Reduces Split-K partials of smalltide_dspark_attn_fp8_split.  Grid: (nh, rows, 1), Block: (32, 1, 1)
-extern "C" __global__ void smalltide_dspark_attn_reduce(
+// Reduces Split-K partials of arcfall_dspark_attn_fp8_split.  Grid: (nh, rows, 1), Block: (32, 1, 1)
+extern "C" __global__ void arcfall_dspark_attn_reduce(
     float* __restrict__ out, const float* __restrict__ part_o, const float* __restrict__ part_m,
     const float* __restrict__ part_l, uint32_t nh, uint32_t num_splits
 ) {
@@ -3949,7 +4669,7 @@ extern "C" __global__ void smalltide_dspark_attn_reduce(
 
 // Fused drafter block input prep: row 0 = RMSNorm(anchor_in, embed_norm), rows 1..7 = mask_embed;
 // writes `res[r]` and `xn[r] = RMSNorm(res[r], in_ln)`.   Grid: (8, 1, 1), Block: (1024, 1, 1)
-extern "C" __global__ void smalltide_dspark_embed_prep(
+extern "C" __global__ void arcfall_dspark_embed_prep(
     float* __restrict__ res, float* __restrict__ xn, const float* __restrict__ anchor_in,
     const float* __restrict__ embed_norm, const float* __restrict__ mask_embed,
     const float* __restrict__ in_ln, uint32_t D, float eps
@@ -4014,7 +4734,7 @@ extern "C" __global__ void smalltide_dspark_embed_prep(
 
 // Fused residual add + RMSNorm across rows: res += tmp; xn = RMSNorm(res, w).
 //   Grid: (rows, 1, 1), Block: (1024, 1, 1) (D <= 3072)
-extern "C" __global__ void smalltide_add_rmsnorm_rows(
+extern "C" __global__ void arcfall_add_rmsnorm_rows(
     float* __restrict__ res, float* __restrict__ xn, const float* __restrict__ tmp,
     const float* __restrict__ w, uint32_t D, float eps
 ) {
@@ -4052,7 +4772,7 @@ extern "C" __global__ void smalltide_add_rmsnorm_rows(
 }
 
 // Fused Q + K per-head RMSNorm + RoPE in one launch.  Grid: (hq + hk, rows, 1), Block: (64, 1, 1)
-extern "C" __global__ void smalltide_dspark_qk_norm_rope(
+extern "C" __global__ void arcfall_dspark_qk_norm_rope(
     float* __restrict__ q, float* __restrict__ k, const float* __restrict__ qw, const float* __restrict__ kw,
     uint32_t hq, uint32_t hk, uint32_t pos0, float log2_theta, float eps
 ) {
@@ -4084,7 +4804,7 @@ extern "C" __global__ void smalltide_dspark_qk_norm_rope(
 // [3 + rows][H]) and the residual: cur[r] = ffn_inp[r] + sconv(sum_r).
 //   Grid: ceil(H / 256), Block: 256
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_moe_post_sconv_rows(
+extern "C" __global__ void arcfall_moe_post_sconv_rows(
     float* __restrict__ cur, const float* __restrict__ ffn_inp, const float* __restrict__ tmp,
     const uint32_t* __restrict__ slot_table, const uint32_t* __restrict__ route, float* __restrict__ state,
     const float* __restrict__ weight, float* __restrict__ hist, uint32_t hidden, uint32_t rows
@@ -4124,7 +4844,7 @@ extern "C" __global__ void smalltide_moe_post_sconv_rows(
 // Exact per-row sliding window visibility: row `r` at position `P + r` attends to context `pos < P`
 // iff `(P + r) < pos + window` (i.e. `query_pos - key_pos < window`), plus all `nblk` block rows.
 //   Grid: (nkv, num_splits, 1), Block: (256, 1, 1)
-extern "C" __global__ void smalltide_dflash2_attn_fp8_split(
+extern "C" __global__ void arcfall_dflash2_attn_fp8_split(
     float* __restrict__ out, float* __restrict__ part_o, float* __restrict__ part_m, float* __restrict__ part_l,
     const float* __restrict__ q, const float* __restrict__ kb, const float* __restrict__ vb,
     const uint8_t* __restrict__ kc, const float* __restrict__ ks,
@@ -4165,7 +4885,7 @@ extern "C" __global__ void smalltide_dflash2_attn_fp8_split(
     uint32_t lw = threadIdx.x & 15u;
     for (uint32_t j0 = c_start; j0 < c_end; j0 += 16u) {
         uint32_t tlen = min(16u, c_end - j0);
-        if (lt < tlen) {
+        if (threadIdx.x < 256u && lt < tlen) {
             uint32_t pos = lo + j0 + lt;
             uint32_t slot = kv_phys(page_table, (ring != 0u) ? (pos % ring) : pos);
             size_t head_idx = static_cast<size_t>(slot) * nkv + kvh;
@@ -4266,7 +4986,7 @@ extern "C" __global__ void smalltide_dflash2_attn_fp8_split(
 // DFlash 2 grouped 2-tap dynamic causal convolution (prepare / side 0).
 //   coeff: [rows, 2, 2, G], base: [2, 2, D] (side 0 = base[0..2*D]).
 //   Grid: (rows, 1, 1), Block: (256, 1, 1)
-extern "C" __global__ void smalltide_dflash2_conv_prepare(
+extern "C" __global__ void arcfall_dflash2_conv_prepare(
     float* __restrict__ out, const float* __restrict__ x, const float* __restrict__ coeff,
     const float* __restrict__ base, uint32_t D, uint32_t group_size
 ) {
@@ -4290,8 +5010,8 @@ extern "C" __global__ void smalltide_dflash2_conv_prepare(
 
 // DFlash 2 fused grouped 2-tap dynamic conv (finish / side 1) + residual add + RMSNorm.
 //   res += conv_side1(tmp, coeff, base); xn = RMSNorm(res, w, eps).
-//   Grid: (rows, 1, 1), Block: (1024, 1, 1) (D <= 3072)
-extern "C" __global__ void smalltide_dflash2_conv_finish_add_rmsnorm(
+//   Grid: (rows, 1, 1), Block: (1024, 1, 1) (D <= 8192)
+extern "C" __global__ void arcfall_dflash2_conv_finish_add_rmsnorm(
     float* __restrict__ res, float* __restrict__ xn, const float* __restrict__ tmp,
     const float* __restrict__ coeff, const float* __restrict__ base, const float* __restrict__ w,
     uint32_t D, uint32_t group_size, float eps
@@ -4302,10 +5022,10 @@ extern "C" __global__ void smalltide_dflash2_conv_finish_add_rmsnorm(
     const float* c_row = coeff + static_cast<size_t>(r) * 4u * G;
     const float* t_cur = tmp + static_cast<size_t>(r) * D;
     const float* t_prev = (r > 0u) ? (tmp + static_cast<size_t>(r - 1u) * D) : nullptr;
-    float v[3];
+    float v[8];
     float sq = 0.0f;
     #pragma unroll
-    for (uint32_t e = 0u; e < 3u; ++e) {
+    for (uint32_t e = 0u; e < 8u; ++e) {
         uint32_t d = t + e * blockDim.x;
         if (d < D) {
             uint32_t g = d / group_size;
@@ -4334,7 +5054,7 @@ extern "C" __global__ void smalltide_dflash2_conv_finish_add_rmsnorm(
     __syncthreads();
     float inv = rsqrtf(red[0] / static_cast<float>(D) + eps);
     #pragma unroll
-    for (uint32_t e = 0u; e < 3u; ++e) {
+    for (uint32_t e = 0u; e < 8u; ++e) {
         uint32_t d = t + e * blockDim.x;
         if (d < D) xn[static_cast<size_t>(r) * D + d] = v[e] * inv * w[d];
     }
@@ -4346,7 +5066,7 @@ __device__ __forceinline__ bool topk_better(float v1, uint32_t i1, float v2, uin
 
 // Exact GPU Top-16 per row, Pass 1: 1 block per 4096 columns (16 coalesced floats per thread).
 //   Grid: (num_blocks, rows, 1), Block: (256, 1, 1) where num_blocks = ceil(n / 4096).
-extern "C" __global__ void smalltide_topk16_rows_part(
+extern "C" __global__ void arcfall_topk16_rows_part(
     float* __restrict__ part_val, uint32_t* __restrict__ part_idx,
     const float* __restrict__ x, uint32_t n, uint32_t num_blocks
 ) {
@@ -4414,7 +5134,7 @@ extern "C" __global__ void smalltide_topk16_rows_part(
 
 // Exact GPU Top-16 per row, Pass 2: reduces `num_blocks * 16` (<= 2048) candidates to sorted top-16.
 //   Grid: (rows, 1, 1), Block: (256, 1, 1)
-extern "C" __global__ void smalltide_topk16_rows_reduce(
+extern "C" __global__ void arcfall_topk16_rows_reduce(
     float* __restrict__ out_val, uint32_t* __restrict__ out_idx,
     const float* __restrict__ part_val, const uint32_t* __restrict__ part_idx,
     uint32_t num_blocks

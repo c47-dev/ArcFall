@@ -1,4 +1,4 @@
-//! Native Qwen4-35B-A3B (`Qwen4MoeForConditionalGeneration`) model graph for SmallTide:
+//! Native Qwen4-35B-A3B (`Qwen4MoeForConditionalGeneration`) model graph for ArcFall:
 //! - 40 text layers (30 Gated DeltaNet linear-attention + 10 Qwen Sparse Attention with KPool-4)
 //! - 4-stream Hyper-Connections (`GatedResidual`: down/silu/up/sigmoid mix + 2*sigmoid inject)
 //! - Layer-1 PLE (Per-Layer N-gram Embedding) stored 100% on NVMe (0 VRAM, configurable small RAM LRU)
@@ -12,6 +12,9 @@ pub mod config;
 pub mod dflash2;
 pub mod engine;
 pub mod forward;
+pub mod generic_engine;
+pub mod generic_weights;
+pub mod gguf_import;
 pub mod kv_pager;
 pub mod mtp;
 pub mod packer;
@@ -27,6 +30,9 @@ pub use engine::{
     argmax_logits, sample_from_logits, sample_from_logits_penalized, BatchDecodeReq, Qwen4Engine,
     Qwen4EngineConfig, Qwen4SpecStats, Qwen4VramPressureStats,
 };
+pub use generic_engine::{GenericDenseEngine, GenericEngineConfig, GenericGenStats};
+pub use generic_weights::{GenericDenseWeights, GqaLayerWeights};
+pub use gguf_import::{import_qwen4_gguf, Qwen4GgufImportStats};
 pub use kv_pager::{Qwen4KvPagesSnapshot, Qwen4KvPool, QWEN4_KV_PAGE_POS};
 pub use mtp::Qwen4MtpDrafter;
 pub use packer::{pack_qwen4_model, Qwen4PackStats};

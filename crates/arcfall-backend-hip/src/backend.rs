@@ -2752,7 +2752,7 @@ impl ComputeBackend for HipBackend {
         if rows >= 4 && k_cols % 32 == 0 && !self.env_flags.no_wmma_decode {
             return self.launch(self.kernels.gemm_fp8_rows_wmma_small, (n.div_ceil(256), 1, 1), 256, &mut args, stream, "launch(gemm_fp8_rows_wmma_small)");
         }
-        // (The LDS-staged smalltide_gemv_fp8_rows2 measured slower for 1..8 rows.)
+        // (The LDS-staged arcfall_gemv_fp8_rows2 measured slower for 1..8 rows.)
         self.launch(self.kernels.gemv_fp8_rows, (n.div_ceil(4), 1, 1), 128, &mut args, stream, "launch(gemv_fp8_rows)")
     }
 
@@ -3194,7 +3194,7 @@ impl ComputeBackend for HipBackend {
         let n_tiles = (key_hi.saturating_sub(key_lo)) / 16 + 1;
         let q_blks = (pp.rows * g).div_ceil(16);
         let num_splits = (n_tiles / 8).clamp(1, 16);
-        if pp.rows > 8 || num_splits <= 1 || self.env_flags.attn_nosplit {
+        if pp.rows > 16 || num_splits <= 1 || self.env_flags.attn_nosplit {
             return self.attn_prefill_fp8(out, q, k_cache, k_scales, v_cache, v_scales, rel_table, sinks, pp, stream);
         }
         let (mut po, mut pm, mut pl) = (self.dev_ptr(part_o)?, self.dev_ptr(part_m)?, self.dev_ptr(part_l)?);
@@ -3293,7 +3293,8 @@ impl ComputeBackend for HipBackend {
         let mut args = [p(&mut o), p(&mut po), p(&mut pm), p(&mut pl), p(&mut qq), p(&mut a), p(&mut b),
             p(&mut c), p(&mut cs), p(&mut d), p(&mut ds), p(&mut pv), p(&mut lv), p(&mut wv), p(&mut rg),
             p(&mut n1), p(&mut n2), p(&mut nb), p(&mut ns), p(&mut sc), p(&mut vq4), p(&mut pt)];
-        self.launch(self.kernels.dflash2_attn_fp8_split, ((n1 / 4).max(1), ns, 1), 256, &mut args, stream, "launch(dflash2_attn_fp8_split)")?;
+        let block_threads = ((rows as u32) * 32).max(256);
+        self.launch(self.kernels.dflash2_attn_fp8_split, ((n1 / 4).max(1), ns, 1), block_threads, &mut args, stream, "launch(dflash2_attn_fp8_split)")?;
         if num_splits > 1 {
             let (mut o2, mut po2, mut pm2, mut pl2, mut n1b, mut ns2) = (o, po, pm, pl, nh as u32, num_splits);
             let mut rargs = [p(&mut o2), p(&mut po2), p(&mut pm2), p(&mut pl2), p(&mut n1b), p(&mut ns2)];
@@ -4484,6 +4485,563 @@ impl ComputeBackend for HipBackend {
             &mut args,
             stream,
             "launch(gemv_q4_0_rows_f32)",
+        )
+    }
+
+    fn gemm_nvfp4_rows(
+        &self,
+        y: DeviceBuf,
+        x: DeviceBuf,
+        w_packed: DeviceBuf,
+        w_scales: DeviceBuf,
+        outer_scale: f32,
+        rows: usize,
+        n_rows: usize,
+        k_cols: usize,
+        stream: Stream,
+    ) -> Result<()> {
+        if rows == 0 {
+            return Ok(());
+        }
+        let (mut py, mut px, mut pw, mut ps) = (
+            self.dev_ptr(y)?,
+            self.dev_ptr(x)?,
+            self.dev_ptr(w_packed)?,
+            self.dev_ptr(w_scales)?,
+        );
+        let (mut os, mut b_arg, mut n_arg, mut k_arg) =
+            (outer_scale, rows as u32, n_rows as u32, k_cols as u32);
+        if rows == 1 {
+            let mut args = [
+                p(&mut py),
+                p(&mut px),
+                p(&mut pw),
+                p(&mut ps),
+                p(&mut os),
+                p(&mut n_arg),
+                p(&mut k_arg),
+            ];
+            return self.launch(
+                self.kernels.gemv_nvfp4_f32,
+                (n_arg.div_ceil(4), 1, 1),
+                128,
+                &mut args,
+                stream,
+                "launch(gemv_nvfp4_f32)",
+            );
+        }
+        let mut args = [
+            p(&mut py),
+            p(&mut px),
+            p(&mut pw),
+            p(&mut ps),
+            p(&mut os),
+            p(&mut b_arg),
+            p(&mut n_arg),
+            p(&mut k_arg),
+        ];
+        if rows > 32 && (k_cols % 64) == 0 && !self.env_flags.no_lds_gemm {
+            return self.gemm_nvfp4_multi_rows(
+                x,
+                &[(y, w_packed, w_scales, outer_scale, n_rows)],
+                rows,
+                k_cols,
+                stream,
+            );
+        }
+        if rows >= 12 && (k_cols % 64) == 0 {
+            let need = rows * k_cols * 2;
+            let x16 = {
+                let mut g = self.gemm_x16.lock().unwrap();
+                if g.map_or(true, |buf| buf.size_bytes < need) {
+                    if let Some(old) = g.take() {
+                        self.sync_stream(stream)?;
+                        self.free_device(old)?;
+                    }
+                    *g = Some(self.alloc_device(need)?);
+                }
+                g.unwrap()
+            };
+            self.f32_to_f16(x16, x, rows * k_cols, stream)?;
+            let mut px16 = self.dev_ptr(x16)?;
+            let mut wargs = [
+                p(&mut py),
+                p(&mut px16),
+                p(&mut pw),
+                p(&mut ps),
+                p(&mut os),
+                p(&mut b_arg),
+                p(&mut n_arg),
+                p(&mut k_arg),
+            ];
+            let gy = if rows <= 16 { 1 } else { b_arg.div_ceil(64) };
+            return self.launch(
+                self.kernels.gemm_nvfp4_wmma_f32,
+                (n_arg.div_ceil(128), gy, 1),
+                128,
+                &mut wargs,
+                stream,
+                "launch(gemm_nvfp4_wmma_f32)",
+            );
+        }
+        self.launch(
+            self.kernels.gemm_nvfp4_batched_f32,
+            (n_arg.div_ceil(4), b_arg.div_ceil(8), 1),
+            128,
+            &mut args,
+            stream,
+            "launch(gemm_nvfp4_batched_f32)",
+        )
+    }
+
+    fn gemm_q3_0_rows(
+        &self,
+        y: DeviceBuf,
+        x: DeviceBuf,
+        w_q3: DeviceBuf,
+        scales_f16: DeviceBuf,
+        rows: usize,
+        n_rows: usize,
+        k_cols: usize,
+        stream: Stream,
+    ) -> Result<()> {
+        if rows == 0 {
+            return Ok(());
+        }
+        if rows > 32 && (k_cols % 64) == 0 && !self.env_flags.no_lds_gemm {
+            return self.gemm_q3_0_multi_rows(
+                x,
+                &[(y, w_q3, scales_f16, n_rows)],
+                rows,
+                k_cols,
+                stream,
+            );
+        }
+        let need = rows * k_cols * 2;
+        let x16 = {
+            let mut g = self.gemm_x16.lock().unwrap();
+            if g.map_or(true, |buf| buf.size_bytes < need) {
+                if let Some(old) = g.take() {
+                    self.sync_stream(stream)?;
+                    self.free_device(old)?;
+                }
+                *g = Some(self.alloc_device(need)?);
+            }
+            g.unwrap()
+        };
+        self.f32_to_f16(x16, x, rows * k_cols, stream)?;
+        let (mut py, mut px16, mut pw, mut ps) = (
+            self.dev_ptr(y)?,
+            self.dev_ptr(x16)?,
+            self.dev_ptr(w_q3)?,
+            self.dev_ptr(scales_f16)?,
+        );
+        let (mut b_arg, mut n_arg, mut k_arg) = (rows as u32, n_rows as u32, k_cols as u32);
+        let gy = if rows <= 16 { 1 } else { b_arg.div_ceil(64) };
+        let mut args = [
+            p(&mut py),
+            p(&mut px16),
+            p(&mut pw),
+            p(&mut ps),
+            p(&mut b_arg),
+            p(&mut n_arg),
+            p(&mut k_arg),
+        ];
+        self.launch(
+            self.kernels.gemm_q3_0_wmma_f32,
+            (n_arg.div_ceil(128), gy, 1),
+            128,
+            &mut args,
+            stream,
+            "launch(gemm_q3_0_wmma_f32)",
+        )
+    }
+
+    fn gemm_nvfp4_multi_rows(
+        &self,
+        x: DeviceBuf,
+        outs: &[(DeviceBuf, DeviceBuf, DeviceBuf, f32, usize)],
+        rows: usize,
+        k_cols: usize,
+        stream: Stream,
+    ) -> Result<()> {
+        if outs.is_empty() || rows == 0 {
+            return Ok(());
+        }
+        if rows < 12 || (k_cols % 64) != 0 {
+            for &(y, w, sc, os, n) in outs {
+                self.gemm_nvfp4_rows(y, x, w, sc, os, rows, n, k_cols, stream)?;
+            }
+            return Ok(());
+        }
+        if rows > 32 && !self.env_flags.no_lds_gemm {
+            // RDNA 4 Native FP8xFP8 WMMA (195 TFLOPS = 2x FP16 WMMA!): quantize x once per shared input!
+            let sc_off = (rows * k_cols + 255) & !255;
+            let n_blks = rows * (k_cols / 64);
+            let need = sc_off + n_blks * 4;
+            let buf = {
+                let mut g = self.gemm_x16.lock().unwrap();
+                if g.map_or(true, |b| b.size_bytes < need) {
+                    if let Some(old) = g.take() {
+                        self.sync_stream(stream)?;
+                        self.free_device(old)?;
+                    }
+                    *g = Some(self.alloc_device(need)?);
+                }
+                g.unwrap()
+            };
+            let x8_buf = buf.slice(0, rows * k_cols);
+            let xsc_buf = buf.slice(sc_off, n_blks * 4);
+            let (mut px8, mut pxsc, mut px) = (self.dev_ptr(x8_buf)?, self.dev_ptr(xsc_buf)?, self.dev_ptr(x)?);
+            let (mut m, mut k) = (rows as u32, k_cols as u32);
+            let mut qargs = [p(&mut px8), p(&mut pxsc), p(&mut px), p(&mut m), p(&mut k)];
+            self.launch(
+                self.kernels.f32_to_fp8_blk64,
+                ((n_blks as u32).div_ceil(16), 1, 1),
+                256,
+                &mut qargs,
+                stream,
+                "launch(f32_to_fp8_blk64)",
+            )?;
+            for &(y, w_packed, w_scales, outer_scale, n_rows) in outs {
+                let (mut py, mut pw, mut ps) = (
+                    self.dev_ptr(y)?,
+                    self.dev_ptr(w_packed)?,
+                    self.dev_ptr(w_scales)?,
+                );
+                let mut os = outer_scale;
+                let mut n = n_rows as u32;
+                let mut gargs = [
+                    p(&mut py),
+                    p(&mut px8),
+                    p(&mut pxsc),
+                    p(&mut pw),
+                    p(&mut ps),
+                    p(&mut os),
+                    p(&mut m),
+                    p(&mut n),
+                    p(&mut k),
+                ];
+                self.launch(
+                    self.kernels.gemm_nvfp4_wmma_fp8_lds,
+                    (n.div_ceil(128), m.div_ceil(64), 1),
+                    128,
+                    &mut gargs,
+                    stream,
+                    "launch(gemm_nvfp4_wmma_fp8_lds)",
+                )?;
+            }
+            return Ok(());
+        }
+        let need = rows * k_cols * 2;
+        let x16 = {
+            let mut g = self.gemm_x16.lock().unwrap();
+            if g.map_or(true, |buf| buf.size_bytes < need) {
+                if let Some(old) = g.take() {
+                    self.sync_stream(stream)?;
+                    self.free_device(old)?;
+                }
+                *g = Some(self.alloc_device(need)?);
+            }
+            g.unwrap()
+        };
+        self.f32_to_f16(x16, x, rows * k_cols, stream)?;
+        let mut px16 = self.dev_ptr(x16)?;
+        let mut b_arg = rows as u32;
+        let mut k_arg = k_cols as u32;
+        let gy = if rows <= 16 { 1 } else { b_arg.div_ceil(64) };
+        for &(y, w_packed, w_scales, outer_scale, n_rows) in outs {
+            let (mut py, mut pw, mut ps) = (
+                self.dev_ptr(y)?,
+                self.dev_ptr(w_packed)?,
+                self.dev_ptr(w_scales)?,
+            );
+            let mut os = outer_scale;
+            let mut n_arg = n_rows as u32;
+            let mut wargs = [
+                p(&mut py),
+                p(&mut px16),
+                p(&mut pw),
+                p(&mut ps),
+                p(&mut os),
+                p(&mut b_arg),
+                p(&mut n_arg),
+                p(&mut k_arg),
+            ];
+            self.launch(
+                self.kernels.gemm_nvfp4_wmma_f32,
+                (n_arg.div_ceil(128), gy, 1),
+                128,
+                &mut wargs,
+                stream,
+                "launch(gemm_nvfp4_wmma_f32)",
+            )?;
+        }
+        Ok(())
+    }
+
+    fn gemm_q3_0_multi_rows(
+        &self,
+        x: DeviceBuf,
+        outs: &[(DeviceBuf, DeviceBuf, DeviceBuf, usize)],
+        rows: usize,
+        k_cols: usize,
+        stream: Stream,
+    ) -> Result<()> {
+        if outs.is_empty() || rows == 0 {
+            return Ok(());
+        }
+        if rows > 32 && (k_cols % 64) == 0 && !self.env_flags.no_lds_gemm {
+            // RDNA 4 Native FP8xFP8 WMMA (195 TFLOPS = 2x FP16 WMMA!): quantize x once per shared input!
+            let sc_off = (rows * k_cols + 255) & !255;
+            let n_blks = rows * (k_cols / 64);
+            let need = sc_off + n_blks * 4;
+            let buf = {
+                let mut g = self.gemm_x16.lock().unwrap();
+                if g.map_or(true, |b| b.size_bytes < need) {
+                    if let Some(old) = g.take() {
+                        self.sync_stream(stream)?;
+                        self.free_device(old)?;
+                    }
+                    *g = Some(self.alloc_device(need)?);
+                }
+                g.unwrap()
+            };
+            let x8_buf = buf.slice(0, rows * k_cols);
+            let xsc_buf = buf.slice(sc_off, n_blks * 4);
+            let (mut px8, mut pxsc, mut px) = (self.dev_ptr(x8_buf)?, self.dev_ptr(xsc_buf)?, self.dev_ptr(x)?);
+            let (mut m, mut k) = (rows as u32, k_cols as u32);
+            let mut qargs = [p(&mut px8), p(&mut pxsc), p(&mut px), p(&mut m), p(&mut k)];
+            self.launch(
+                self.kernels.f32_to_fp8_blk64,
+                ((n_blks as u32).div_ceil(16), 1, 1),
+                256,
+                &mut qargs,
+                stream,
+                "launch(f32_to_fp8_blk64)",
+            )?;
+            for &(y, w_q3, scales_f16, n_rows) in outs {
+                let (mut py, mut pw, mut ps) = (
+                    self.dev_ptr(y)?,
+                    self.dev_ptr(w_q3)?,
+                    self.dev_ptr(scales_f16)?,
+                );
+                let mut n = n_rows as u32;
+                let mut gargs = [
+                    p(&mut py),
+                    p(&mut px8),
+                    p(&mut pxsc),
+                    p(&mut pw),
+                    p(&mut ps),
+                    p(&mut m),
+                    p(&mut n),
+                    p(&mut k),
+                ];
+                self.launch(
+                    self.kernels.gemm_q3_0_wmma_fp8_lds,
+                    (n.div_ceil(128), m.div_ceil(64), 1),
+                    128,
+                    &mut gargs,
+                    stream,
+                    "launch(gemm_q3_0_wmma_fp8_lds)",
+                )?;
+            }
+            return Ok(());
+        }
+        let need = rows * k_cols * 2;
+        let x16 = {
+            let mut g = self.gemm_x16.lock().unwrap();
+            if g.map_or(true, |buf| buf.size_bytes < need) {
+                if let Some(old) = g.take() {
+                    self.sync_stream(stream)?;
+                    self.free_device(old)?;
+                }
+                *g = Some(self.alloc_device(need)?);
+            }
+            g.unwrap()
+        };
+        self.f32_to_f16(x16, x, rows * k_cols, stream)?;
+        let mut px16 = self.dev_ptr(x16)?;
+        let mut b_arg = rows as u32;
+        let mut k_arg = k_cols as u32;
+        let gy = if rows <= 16 { 1 } else { b_arg.div_ceil(64) };
+        for &(y, w_q3, scales_f16, n_rows) in outs {
+            let (mut py, mut pw, mut ps) = (
+                self.dev_ptr(y)?,
+                self.dev_ptr(w_q3)?,
+                self.dev_ptr(scales_f16)?,
+            );
+            let mut n_arg = n_rows as u32;
+            let mut args = [
+                p(&mut py),
+                p(&mut px16),
+                p(&mut pw),
+                p(&mut ps),
+                p(&mut b_arg),
+                p(&mut n_arg),
+                p(&mut k_arg),
+            ];
+            self.launch(
+                self.kernels.gemm_q3_0_wmma_f32,
+                (n_arg.div_ceil(128), gy, 1),
+                128,
+                &mut args,
+                stream,
+                "launch(gemm_q3_0_wmma_f32)",
+            )?;
+        }
+        Ok(())
+    }
+
+    fn gpu_auto_rescue_plan(
+        &self,
+        slot_table: DeviceBuf,
+        pinned_addr_table: DeviceBuf,
+        route: DeviceBuf,
+        copy_hdr: DeviceBuf,
+        decode_heat: Option<DeviceBuf>,
+        telemetry: Option<DeviceBuf>,
+        rows: usize,
+        vram_cap: usize,
+        ring_cap: usize,
+        pin_thresh: f32,
+        must_thresh: f32,
+        row_decay: f32,
+        stream: Stream,
+    ) -> Result<()> {
+        let (mut pst, mut ppa, mut prt, mut pch) = (
+            self.dev_ptr(slot_table)?,
+            self.dev_ptr(pinned_addr_table)?,
+            self.dev_ptr(route)?,
+            self.dev_ptr(copy_hdr)?,
+        );
+        let mut pdh = self.opt_dev_ptr(decode_heat)?;
+        let mut ptel = self.opt_dev_ptr(telemetry)?;
+        let (mut nr, mut vc, mut rc, mut pt, mut mt, mut rd) = (
+            rows as u32,
+            vram_cap as u32,
+            ring_cap as u32,
+            pin_thresh,
+            must_thresh,
+            row_decay,
+        );
+        let mut args = [
+            p(&mut pst), p(&mut ppa), p(&mut prt), p(&mut pch), p(&mut pdh), p(&mut ptel),
+            p(&mut nr), p(&mut vc), p(&mut rc), p(&mut pt), p(&mut mt), p(&mut rd),
+        ];
+        self.launch(
+            self.kernels.gpu_auto_rescue_plan,
+            (1, 1, 1),
+            256,
+            &mut args,
+            stream,
+            "launch(gpu_auto_rescue_plan)",
+        )
+    }
+
+    fn moe_route_rescue_group_256(
+        &self,
+        router_logits: DeviceBuf,
+        route: DeviceBuf,
+        slot_table: DeviceBuf,
+        pinned_addr_table: DeviceBuf,
+        copy_hdr: DeviceBuf,
+        decode_heat: Option<DeviceBuf>,
+        telemetry: Option<DeviceBuf>,
+        desc: DeviceBuf,
+        xscratch: DeviceBuf,
+        x: DeviceBuf,
+        hidden: usize,
+        rows: usize,
+        norm_topk_prob: bool,
+        vram_cap: usize,
+        ring_cap: usize,
+        pin_thresh: f32,
+        must_thresh: f32,
+        row_decay: f32,
+        stream: Stream,
+    ) -> Result<()> {
+        let (mut plg, mut prt, mut pst, mut ppa, mut pch) = (
+            self.dev_ptr(router_logits)?,
+            self.dev_ptr(route)?,
+            self.dev_ptr(slot_table)?,
+            self.dev_ptr(pinned_addr_table)?,
+            self.dev_ptr(copy_hdr)?,
+        );
+        let mut pdh = self.opt_dev_ptr(decode_heat)?;
+        let mut ptel = self.opt_dev_ptr(telemetry)?;
+        let (mut pw, mut pp, mut px16, mut px) = (
+            self.dev_ptr(desc)?,
+            self.dev_ptr(desc.slice(4096, desc.size_bytes - 4096))?,
+            self.dev_ptr(xscratch)?,
+            self.dev_ptr(x)?,
+        );
+        let (mut nx, mut nr, mut ntp, mut vc, mut rc, mut pt, mut mt, mut rd) = (
+            (rows * hidden) as u32,
+            rows as u32,
+            norm_topk_prob as u32,
+            vram_cap as u32,
+            ring_cap as u32,
+            pin_thresh,
+            must_thresh,
+            row_decay,
+        );
+        let mut args = [
+            p(&mut plg), p(&mut prt), p(&mut pst), p(&mut ppa), p(&mut pch), p(&mut pdh), p(&mut ptel),
+            p(&mut pw), p(&mut pp), p(&mut px16), p(&mut px),
+            p(&mut nx), p(&mut nr), p(&mut ntp), p(&mut vc), p(&mut rc), p(&mut pt), p(&mut mt), p(&mut rd),
+        ];
+        self.launch(
+            self.kernels.moe_route_rescue_group_256,
+            (1, 1, 1),
+            256,
+            &mut args,
+            stream,
+            "launch(moe_route_rescue_group_256)",
+        )
+    }
+
+    fn moe_rows_grouped_pregrouped(
+        &self,
+        mid: DeviceBuf,
+        tmp: DeviceBuf,
+        xscratch: DeviceBuf,
+        pool: DeviceBuf,
+        desc: DeviceBuf,
+        rows: usize,
+        mp: MoeDispatchParams,
+        stream: Stream,
+    ) -> Result<()> {
+        let w = self.dev_ptr(desc)?;
+        let pr = self.dev_ptr(desc.slice(4096, desc.size_bytes - 4096))?;
+        let n_work = if rows <= 16 { (rows * 8) as u32 } else { 256u32 };
+        let (mut a, mut x16, mut c, mut d, mut e) = (self.dev_ptr(mid)?, self.dev_ptr(xscratch)?, self.dev_ptr(pool)?, w, pr);
+        let (mut st, mut h, mut i, mut gc, mut uc) = (mp.expert_stride_bytes as u64, mp.hidden_size as u32, mp.intermediate_size as u32, 0.0f32, 0.0f32);
+        let mut args = [p(&mut a), p(&mut x16), p(&mut c), p(&mut d), p(&mut e), p(&mut st), p(&mut h), p(&mut i), p(&mut gc), p(&mut uc)];
+        self.launch(self.kernels.moe_w13_grouped_wmma2, (n_work, (2 * i).div_ceil(128), 1), 256, &mut args, stream, "launch(moe_w13_grouped_wmma2)")?;
+        let (mut a2, mut bm, mut c2, mut d2, mut e2, mut f2) = (self.dev_ptr(tmp)?, self.dev_ptr(mid)?, self.dev_ptr(pool)?, w, pr, 0u64);
+        let mut args2 = [p(&mut a2), p(&mut bm), p(&mut c2), p(&mut d2), p(&mut e2), p(&mut f2), p(&mut st), p(&mut h), p(&mut i)];
+        self.launch(self.kernels.moe_w2_grouped_wmma2, (n_work, h.div_ceil(128), 1), 256, &mut args2, stream, "launch(moe_w2_grouped_wmma2)")
+    }
+
+    fn rescue_pull_slabs_vram(
+        &self,
+        expert_pool: DeviceBuf,
+        copy_hdr: DeviceBuf,
+        slab_bytes: usize,
+        stream: Stream,
+    ) -> Result<()> {
+        let mut d_pool = self.dev_ptr(expert_pool)?;
+        let mut d_hdr = self.dev_ptr(copy_hdr)?;
+        let mut sb = slab_bytes as u32;
+        let mut args = [p(&mut d_pool), p(&mut d_hdr), p(&mut sb)];
+        self.launch(
+            self.kernels.rescue_pull_slabs_vram,
+            (64, 1, 1),
+            256,
+            &mut args,
+            stream,
+            "launch(rescue_pull_slabs_vram)",
         )
     }
 

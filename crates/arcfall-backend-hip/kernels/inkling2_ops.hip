@@ -1,4 +1,4 @@
-// SmallTide RDNA 4 (gfx1201) Inkling-2-Mini Specialized Layer Kernels:
+// ArcFall RDNA 4 (gfx1201) Inkling-2-Mini Specialized Layer Kernels:
 // - QK / Rel L2-norm clipping (`qk_l2_clip_threshold = 22.627417`, `rel_l2_clip_threshold = 8.0`)
 // - Parameter-free Value RMSNorm (`use_value_norm_no_gamma = true`)
 // - Attention output gating (`gate_attn`)
@@ -16,7 +16,7 @@
 //    x: [n_heads, head_dim] (in-place), scale: [n_heads, head_dim] (nullable)
 //    Grid: (n_heads, 1, 1), Block: (128, 1, 1)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_head_l2_clip_f32(
+extern "C" __global__ void arcfall_head_l2_clip_f32(
     float* __restrict__ x,
     const float* __restrict__ scale,
     uint32_t n_heads,
@@ -65,7 +65,7 @@ extern "C" __global__ void smalltide_head_l2_clip_f32(
 //    v: [n_kv_heads, head_dim] (in-place)
 //    Grid: (n_kv_heads, 1, 1), Block: (128, 1, 1)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_value_norm_no_gamma_f32(
+extern "C" __global__ void arcfall_value_norm_no_gamma_f32(
     float* __restrict__ v,
     uint32_t n_kv_heads,
     uint32_t head_dim,
@@ -105,7 +105,7 @@ extern "C" __global__ void smalltide_value_norm_no_gamma_f32(
 // 3. Attention Output Gate Multiply: out[i] = attn[i] * sigmoid(gate[i])
 //    Grid: (ceil(n / 256), 1, 1), Block: (256, 1, 1)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_gate_attn_sigmoid_mul_f32(
+extern "C" __global__ void arcfall_gate_attn_sigmoid_mul_f32(
     float* __restrict__ out,
     const float* __restrict__ attn,
     const float* __restrict__ gate,
@@ -127,7 +127,7 @@ extern "C" __global__ void smalltide_gate_attn_sigmoid_mul_f32(
 //      out[q] = sum_s weights[s] * (normalize_values ? norm_s : state[s])
 //    Grid: (num_queries, 1, 1), Block: (256, 1, 1)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_attn_res_mix_f32(
+extern "C" __global__ void arcfall_attn_res_mix_f32(
     float* __restrict__ out,         // [num_queries, hidden]
     const float* __restrict__ blocks,// [num_blocks, hidden] (nullable if num_blocks == 0)
     const float* __restrict__ cur,   // [hidden]
@@ -216,7 +216,7 @@ extern "C" __global__ void smalltide_attn_res_mix_f32(
 //    y[n] = sum_k W[n, k] * x[k]  (k_cols multiple of 4)
 //    Grid: (ceil(n_rows / 4), 1, 1), Block: (128, 1, 1) -> 1 Wave32 warp per row
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_gemv_f32(
+extern "C" __global__ void arcfall_gemv_f32(
     float* __restrict__ y,
     const float* __restrict__ x,
     const float* __restrict__ w,
@@ -252,7 +252,7 @@ extern "C" __global__ void smalltide_gemv_f32(
 //    table: [n_heads, rel_extent], table[qh, dist] = dot(r[qh], rel_proj[dist])
 //    Grid: (ceil(rel_extent / 128), n_heads, 1), Block: (128, 1, 1)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_rel_table_f32(
+extern "C" __global__ void arcfall_rel_table_f32(
     float* __restrict__ table,
     const float* __restrict__ r,
     const float* __restrict__ rel_proj,
@@ -288,7 +288,7 @@ extern "C" __global__ void smalltide_rel_table_f32(
 // 7. Loop Core Controller Prep: out[0..H] = rmsnorm(cur), out[H..2H] = rmsnorm(msg)
 //    Grid: (2, 1, 1), Block: (256, 1, 1)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_loop_control_prep_f32(
+extern "C" __global__ void arcfall_loop_control_prep_f32(
     float* __restrict__ out,
     const float* __restrict__ cur,
     const float* __restrict__ msg,
@@ -329,7 +329,7 @@ extern "C" __global__ void smalltide_loop_control_prep_f32(
 //    out[i] = (1.0 - tanh(forget[i])) * cur[i] + tanh(gain[i]) * msg[i]
 //    Grid: (ceil(n / 256), 1, 1), Block: (256, 1, 1)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_loop_control_apply_f32(
+extern "C" __global__ void arcfall_loop_control_apply_f32(
     float* __restrict__ out,
     const float* __restrict__ cur,
     const float* __restrict__ msg,
@@ -347,7 +347,7 @@ extern "C" __global__ void smalltide_loop_control_apply_f32(
 // ---------------------------------------------------------------------------
 // 9. Simple Elementwise Ops (Residual Add, Tau Scale, Device-to-Device Copy)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_vec_add_f32(
+extern "C" __global__ void arcfall_vec_add_f32(
     float* __restrict__ out,
     const float* __restrict__ a,
     const float* __restrict__ b,
@@ -357,7 +357,7 @@ extern "C" __global__ void smalltide_vec_add_f32(
     if (i < n) out[i] = a[i] + b[i];
 }
 
-extern "C" __global__ void smalltide_vec_scale_f32(
+extern "C" __global__ void arcfall_vec_scale_f32(
     float* __restrict__ x,
     float alpha,
     uint32_t n
@@ -366,7 +366,7 @@ extern "C" __global__ void smalltide_vec_scale_f32(
     if (i < n) x[i] *= alpha;
 }
 
-extern "C" __global__ void smalltide_vec_copy_f32(
+extern "C" __global__ void arcfall_vec_copy_f32(
     float* __restrict__ dst,
     const float* __restrict__ src,
     uint32_t n
@@ -375,7 +375,7 @@ extern "C" __global__ void smalltide_vec_copy_f32(
     if (i < n) dst[i] = src[i];
 }
 
-extern "C" __global__ void smalltide_zero_f32(
+extern "C" __global__ void arcfall_zero_f32(
     float* __restrict__ dst,
     uint32_t n
 ) {
@@ -387,7 +387,7 @@ extern "C" __global__ void smalltide_zero_f32(
 // 10. Final Logit Softcapping (`final_logit_softcapping = 30.0`)
 //     Grid: (ceil(vocab_size / 256), 1, 1), Block: (256, 1, 1)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_final_logit_softcap_f32(
+extern "C" __global__ void arcfall_final_logit_softcap_f32(
     float* __restrict__ logits,
     uint32_t vocab_size,
     float cap
@@ -401,7 +401,7 @@ extern "C" __global__ void smalltide_final_logit_softcap_f32(
 // 11. Parallel Argmax (64 blocks x 256 threads -> 64 partial (val, idx) pairs)
 //     Grid: (64, 1, 1), Block: (256, 1, 1)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_argmax_partial_f32(
+extern "C" __global__ void arcfall_argmax_partial_f32(
     float* __restrict__ out_vals,   // [64]
     uint32_t* __restrict__ out_idx, // [64]
     const float* __restrict__ x,
@@ -446,7 +446,7 @@ extern "C" __global__ void smalltide_argmax_partial_f32(
 // `src` to coherent host-mapped `dst[0..n]`, flushes system-scope stores, then publishes `ticket`
 // to `dst[sentinel_idx]` (disjoint from all routing rows so shrinking `m` never collides with old expert IDs).
 // Grid: (1, 1, 1), Block: (32, 1, 1) (single wave32)
-extern "C" __global__ void smalltide_rescue_write_route(
+extern "C" __global__ void arcfall_rescue_write_route(
     uint32_t* __restrict__ dst,
     const uint32_t* __restrict__ src,
     uint32_t n,
@@ -469,7 +469,7 @@ extern "C" __global__ void smalltide_rescue_write_route(
 //   patch_hdr[0] == 0xFFFFFFFF : invalidate GL2 + copy all `total_entries` from `full_table`
 //   otherwise (`n`)            : invalidate GL2 + apply `n` (idx, slot) pairs from `patch_hdr[1..]`
 // Grid: (1, 1, 1), Block: (256, 1, 1)
-extern "C" __global__ void smalltide_rescue_apply_patch(
+extern "C" __global__ void arcfall_rescue_apply_patch(
     uint32_t* __restrict__ slot_table,
     const uint32_t* __restrict__ patch_hdr,
     const uint32_t* __restrict__ full_table,
@@ -513,7 +513,7 @@ extern "C" __global__ void smalltide_rescue_apply_patch(
 // Fused GPU-side spin-wait + post-wait slot-table patch & system-scope GL2 invalidate.
 // Avoids beta hipStreamWaitValue32 CP packets entirely while keeping 1 launch per layer.
 // Grid: (1, 1, 1), Block: (256, 1, 1)
-extern "C" __global__ void smalltide_rescue_wait_and_patch(
+extern "C" __global__ void arcfall_rescue_wait_and_patch(
     uint32_t* __restrict__ slot_table,
     const uint32_t* __restrict__ flag,
     uint32_t ticket,
@@ -579,7 +579,7 @@ extern "C" __global__ void smalltide_rescue_wait_and_patch(
 //     copy_hdr[2 + 4*i + 2] = dst_slot   (u32)
 //     copy_hdr[2 + 4*i + 3] = 0
 // Grid: (64, 1, 1), Block: (256, 1, 1)
-extern "C" __global__ void smalltide_rescue_pull_slabs(
+extern "C" __global__ void arcfall_rescue_pull_slabs(
     uint8_t* __restrict__ expert_pool,
     const uint32_t* __restrict__ copy_hdr,
     uint32_t slab_bytes
@@ -614,5 +614,517 @@ extern "C" __global__ void smalltide_rescue_pull_slabs(
         for (uint32_t off = tid; off < vecs_per_slab; off += stride) {
             dst[off] = src[off];
         }
+    }
+}
+
+// Pure-VRAM-header variant of `arcfall_rescue_pull_slabs`: ZERO `__MEMORY_SCOPE_SYSTEM` fences
+// and ZERO GL2 cache invalidates when `copy_hdr` is produced on-GPU by `arcfall_gpu_auto_rescue_plan`!
+extern "C" __global__ void arcfall_rescue_pull_slabs_vram(
+    uint8_t* __restrict__ expert_pool,
+    const uint32_t* __restrict__ copy_hdr,
+    uint32_t slab_bytes
+) {
+    uint32_t n = copy_hdr[0];
+    if (n == 0u) return;
+    if (n > 64u) n = 64u;
+
+    __shared__ uint64_t s_src[64];
+    __shared__ uint32_t s_dst[64];
+    if (threadIdx.x < n) {
+        uint32_t lo = copy_hdr[2u + 4u * threadIdx.x];
+        uint32_t hi = copy_hdr[3u + 4u * threadIdx.x];
+        uint32_t ds = copy_hdr[4u + 4u * threadIdx.x];
+        s_src[threadIdx.x] = ((uint64_t)hi << 32) | (uint64_t)lo;
+        s_dst[threadIdx.x] = ds;
+    }
+    __syncthreads();
+
+    const uint32_t vecs_per_slab = slab_bytes >> 4;
+    const uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
+    const uint32_t stride = gridDim.x * blockDim.x;
+    for (uint32_t c = 0u; c < n; ++c) {
+        const uint4* __restrict__ src = reinterpret_cast<const uint4*>(s_src[c]);
+        uint4* __restrict__ dst = reinterpret_cast<uint4*>(expert_pool + (uint64_t)s_dst[c] * (uint64_t)slab_bytes);
+        for (uint32_t off = tid; off < vecs_per_slab; off += stride) {
+            dst[off] = src[off];
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pure-GPU Autonomous Rescue Planner (ArcFall v1.2):
+// Grid: (1, 1, 1), Block: (256, 1, 1) — 1 thread per expert (num_experts == 256).
+// Eliminates ALL 40x GPU<->CPU mailbox round-trips, s_sleep(64) spin-waits,
+// and GL2 cache invalidates during decode!
+// ---------------------------------------------------------------------------
+extern "C" __global__ void arcfall_gpu_auto_rescue_plan(
+    uint32_t* __restrict__ slot_table,
+    const uint64_t* __restrict__ pinned_addr_table,
+    const uint32_t* __restrict__ route,
+    uint32_t* __restrict__ copy_hdr,
+    float* __restrict__ decode_heat,
+    uint32_t* __restrict__ telemetry,
+    uint32_t rows,
+    uint32_t vram_cap,
+    uint32_t ring_cap,
+    float pin_thresh,
+    float must_thresh,
+    float row_decay
+) {
+    const uint32_t tid = threadIdx.x;
+    const uint32_t lane = tid & 31u;
+    const uint32_t wid = tid >> 5;
+
+    // 1. Lazily clear stale rescue-ring slot entries from the previous decode step.
+    uint32_t sl = slot_table[tid];
+    if (sl != 0xFFFFFFFFu && sl >= vram_cap) {
+        sl = 0xFFFFFFFFu;
+        slot_table[tid] = 0xFFFFFFFFu;
+    }
+    const bool is_resident = (sl != 0xFFFFFFFFu);
+    const uint64_t paddr = is_resident ? 0ull : pinned_addr_table[tid];
+
+    __shared__ uint32_t s_route[16u * 16u];
+    __shared__ uint8_t s_res[256];
+    __shared__ uint8_t s_has_pin[256];
+    __shared__ uint8_t s_force[256];
+    __shared__ uint32_t s_wsum[8];
+    __shared__ uint32_t s_tot_sel;
+
+    s_res[tid] = is_resident ? 1u : 0u;
+    s_has_pin[tid] = (paddr != 0ull) ? 1u : 0u;
+    s_force[tid] = 0u;
+
+    const uint32_t n_words = rows * 16u;
+    if (tid < n_words) {
+        s_route[tid] = route[tid];
+    }
+    __syncthreads();
+
+    // 2. Each thread scans `rows * 8` routed picks for expert `tid` and updates `decode_heat`.
+    float raw_sum = 0.0f;
+    float max_w = 0.0f;
+    float eff_wt = 0.0f;
+    uint32_t appearances = 0u;
+    float mult = 1.0f;
+    for (uint32_t r = 0u; r < rows; ++r) {
+        const uint32_t base = r * 16u;
+        #pragma unroll
+        for (uint32_t k = 0u; k < 8u; ++k) {
+            if (s_route[base + k] == tid) {
+                float w = __uint_as_float(s_route[base + 8u + k]);
+                if (w < 0.0f) w = 0.0f;
+                raw_sum += w;
+                if (w > max_w) max_w = w;
+                float ew = w * mult;
+                eff_wt = fmaxf(eff_wt + ew * 0.5f, ew);
+                appearances += 1u;
+            }
+        }
+        mult *= row_decay;
+    }
+    if (raw_sum > 0.0f && decode_heat != nullptr) {
+        decode_heat[tid] += raw_sum;
+    }
+
+    // Row safety floor: if a row has 0 resident hits, force-rescue its heaviest pinned miss.
+    if (tid < rows) {
+        const uint32_t base = tid * 16u;
+        bool has_hit = false;
+        uint32_t best_e = 0xFFFFFFFFu;
+        float best_w = -1.0f;
+        #pragma unroll
+        for (uint32_t k = 0u; k < 8u; ++k) {
+            uint32_t e = s_route[base + k];
+            if (e < 256u) {
+                if (s_res[e]) {
+                    has_hit = true;
+                } else if (s_has_pin[e]) {
+                    float w = __uint_as_float(s_route[base + 8u + k]);
+                    if (w > best_w) {
+                        best_w = w;
+                        best_e = e;
+                    }
+                }
+            }
+        }
+        if (!has_hit && best_e < 256u) {
+            s_force[best_e] = 1u;
+        }
+    }
+    __syncthreads();
+
+    // 3. Select experts to pull and compute compact prefix-sum indices into the rescue ring.
+    const bool want = (!is_resident) && (paddr != 0ull) && (appearances > 0u) &&
+        (s_force[tid] != 0u || (must_thresh > 0.0f && max_w >= must_thresh) || eff_wt >= pin_thresh);
+    uint32_t sel = want ? 1u : 0u;
+    uint32_t inc = sel;
+    #pragma unroll
+    for (uint32_t d = 1u; d < 32u; d <<= 1u) {
+        uint32_t up = __shfl_up(inc, d, 32);
+        if (lane >= d) inc += up;
+    }
+    if (lane == 31u) s_wsum[wid] = inc;
+    uint32_t local_idx = inc - sel;
+    __syncthreads();
+
+    if (tid == 0u) {
+        uint32_t tot = 0u;
+        for (uint32_t w = 0u; w < 8u; ++w) {
+            uint32_t wn = s_wsum[w];
+            s_wsum[w] = tot;
+            tot += wn;
+        }
+        uint32_t cap = (ring_cap < 64u) ? ring_cap : 64u;
+        s_tot_sel = (tot < cap) ? tot : cap;
+        copy_hdr[0] = s_tot_sel;
+        copy_hdr[1] = 0u;
+    }
+    __syncthreads();
+
+    uint32_t idx = local_idx + s_wsum[wid];
+    uint32_t cap = (ring_cap < 64u) ? ring_cap : 64u;
+    bool pulled = want && (idx < cap);
+    if (pulled) {
+        uint32_t ring_slot = vram_cap + idx;
+        slot_table[tid] = ring_slot;
+        copy_hdr[2u + 4u * idx] = static_cast<uint32_t>(paddr & 0xFFFFFFFFull);
+        copy_hdr[3u + 4u * idx] = static_cast<uint32_t>(paddr >> 32);
+        copy_hdr[4u + 4u * idx] = ring_slot;
+        copy_hdr[5u + 4u * idx] = 0u;
+    }
+
+    // 4. Lightweight telemetry counters (hits, rescues, skipped slots).
+    if (telemetry != nullptr) {
+        uint32_t h_cnt = is_resident ? appearances : 0u;
+        uint32_t r_cnt = pulled ? 1u : 0u;
+        uint32_t s_cnt = (!is_resident && !pulled) ? appearances : 0u;
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            h_cnt += __shfl_xor(h_cnt, off, 32);
+            r_cnt += __shfl_xor(r_cnt, off, 32);
+            s_cnt += __shfl_xor(s_cnt, off, 32);
+        }
+        if (lane == 0u) {
+            if (h_cnt) atomicAdd(&telemetry[0], h_cnt);
+            if (r_cnt) atomicAdd(&telemetry[1], r_cnt);
+            if (s_cnt) atomicAdd(&telemetry[2], s_cnt);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Mega-Fused MoE Route + Pure-GPU Auto-Rescue Plan + Grouped MoE Descriptor Builder
+// Collapses 3 sequential tiny 1-CU/3-CU kernels (120 launches/step -> 40 launches/step!)
+// with 100% bit-identical math to `router_softmax_topk8` + `gpu_auto_rescue_plan` + `moe_group_rows_256`.
+// Grid: (1, 1, 1), Block: 256 (1 thread per expert, rows <= 16).
+// ---------------------------------------------------------------------------
+extern "C" __global__ void arcfall_moe_route_rescue_group_256(
+    const float* __restrict__ router_logits,
+    uint32_t* __restrict__ route,
+    uint32_t* __restrict__ slot_table,
+    const uint64_t* __restrict__ pinned_addr_table,
+    uint32_t* __restrict__ copy_hdr,
+    float* __restrict__ decode_heat,
+    uint32_t* __restrict__ telemetry,
+    uint32_t* __restrict__ work,
+    uint32_t* __restrict__ pairs,
+    _Float16* __restrict__ x16,
+    const float* __restrict__ x,
+    uint32_t n_x,
+    uint32_t rows,
+    uint32_t norm_topk_prob,
+    uint32_t vram_cap,
+    uint32_t ring_cap,
+    float pin_thresh,
+    float must_thresh,
+    float row_decay
+) {
+    const uint32_t tid = threadIdx.x;
+    const uint32_t lane = tid & 31u;
+    const uint32_t wid = tid >> 5;
+
+    // 0. Convert FP32 input activations -> FP16 for grouped WMMA MoE.
+    for (uint32_t i = tid; i < n_x; i += 256u) {
+        x16[i] = static_cast<_Float16>(x[i]);
+    }
+
+    __shared__ float s_warp[8];
+    __shared__ float s_max;
+    __shared__ float s_sum;
+    __shared__ float s_wval[8];
+    __shared__ uint32_t s_widx[8];
+    __shared__ uint32_t s_ids[8];
+    __shared__ float s_wts[8];
+    __shared__ uint32_t s_route[16u * 16u];
+    __shared__ uint8_t s_res[256];
+    __shared__ uint8_t s_has_pin[256];
+    __shared__ uint8_t s_force[256];
+    __shared__ uint32_t s_wsum[8];
+    __shared__ uint32_t s_osum[8];
+    __shared__ uint32_t s_tot_sel;
+
+    // 1. Softmax Top-8 Router for all `rows` (exact bit-for-bit match to `qwen4_router_softmax_topk8_f32`).
+    for (uint32_t r = 0u; r < rows; ++r) {
+        float lg = router_logits[static_cast<size_t>(r) * 256u + tid];
+        float wmax = lg;
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) wmax = fmaxf(wmax, __shfl_xor(wmax, off, 32));
+        if (lane == 0u) s_warp[wid] = wmax;
+        __syncthreads();
+        if (tid == 0u) {
+            float m = s_warp[0];
+            #pragma unroll
+            for (uint32_t w = 1u; w < 8u; ++w) m = fmaxf(m, s_warp[w]);
+            s_max = m;
+        }
+        __syncthreads();
+
+        float ex = expf(lg - s_max);
+        float wsum = ex;
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) wsum += __shfl_xor(wsum, off, 32);
+        if (lane == 0u) s_warp[wid] = wsum;
+        __syncthreads();
+        if (tid == 0u) {
+            float s = 0.0f;
+            #pragma unroll
+            for (uint32_t w = 0u; w < 8u; ++w) s += s_warp[w];
+            s_sum = (s > 0.0f) ? (1.0f / s) : 0.0f;
+        }
+        __syncthreads();
+
+        float cur_p = ex * s_sum;
+        #pragma unroll
+        for (uint32_t k = 0u; k < 8u; ++k) {
+            float bv = cur_p;
+            uint32_t bi = tid;
+            #pragma unroll
+            for (int off = 16; off > 0; off >>= 1) {
+                float ov = __shfl_xor(bv, off, 32);
+                uint32_t oi = __shfl_xor(bi, off, 32);
+                if (ov > bv || (ov == bv && oi < bi)) { bv = ov; bi = oi; }
+            }
+            if (lane == 0u) { s_wval[wid] = bv; s_widx[wid] = bi; }
+            __syncthreads();
+            if (tid == 0u) {
+                float best_v = s_wval[0];
+                uint32_t best_i = s_widx[0];
+                #pragma unroll
+                for (uint32_t w = 1u; w < 8u; ++w) {
+                    float ov = s_wval[w];
+                    uint32_t oi = s_widx[w];
+                    if (ov > best_v || (ov == best_v && oi < best_i)) { best_v = ov; best_i = oi; }
+                }
+                s_ids[k] = best_i;
+                s_wts[k] = best_v;
+            }
+            __syncthreads();
+            if (tid == s_ids[k]) cur_p = -1.0f;
+        }
+
+        if (tid < 8u) {
+            float w = s_wts[tid];
+            if (norm_topk_prob != 0u) {
+                float tot = s_wts[0] + s_wts[1] + s_wts[2] + s_wts[3] + s_wts[4] + s_wts[5] + s_wts[6] + s_wts[7];
+                if (tot > 1e-12f) w /= tot;
+            }
+            uint32_t base = r * 16u;
+            uint32_t w_u32 = __float_as_uint(w);
+            s_route[base + tid] = s_ids[tid];
+            s_route[base + 8u + tid] = w_u32;
+            route[base + tid] = s_ids[tid];
+            route[base + 8u + tid] = w_u32;
+        }
+        __syncthreads();
+    }
+
+    // 2. Lazily clear stale rescue-ring entries + scan appearances & heat.
+    uint32_t sl = slot_table[tid];
+    if (sl != 0xFFFFFFFFu && sl >= vram_cap) {
+        sl = 0xFFFFFFFFu;
+        slot_table[tid] = 0xFFFFFFFFu;
+    }
+    const bool is_resident = (sl != 0xFFFFFFFFu);
+    const uint64_t paddr = is_resident ? 0ull : pinned_addr_table[tid];
+    s_res[tid] = is_resident ? 1u : 0u;
+    s_has_pin[tid] = (paddr != 0ull) ? 1u : 0u;
+    s_force[tid] = 0u;
+    __syncthreads();
+
+    float raw_sum = 0.0f;
+    float max_w = 0.0f;
+    float eff_wt = 0.0f;
+    uint32_t appearances = 0u;
+    uint64_t hit_mask = 0ull;
+    const uint32_t np_total = rows * 8u;
+    float mult = 1.0f;
+    for (uint32_t r = 0u; r < rows; ++r) {
+        const uint32_t base = r * 16u;
+        #pragma unroll
+        for (uint32_t k = 0u; k < 8u; ++k) {
+            if (s_route[base + k] == tid) {
+                float w = __uint_as_float(s_route[base + 8u + k]);
+                if (w < 0.0f) w = 0.0f;
+                raw_sum += w;
+                if (w > max_w) max_w = w;
+                float ew = w * mult;
+                eff_wt = fmaxf(eff_wt + ew * 0.5f, ew);
+                appearances += 1u;
+                if (np_total <= 64u) hit_mask |= (1ull << (r * 8u + k));
+            }
+        }
+        mult *= row_decay;
+    }
+    if (raw_sum > 0.0f && decode_heat != nullptr) {
+        decode_heat[tid] += raw_sum;
+    }
+
+    if (tid < rows) {
+        const uint32_t base = tid * 16u;
+        bool has_hit = false;
+        uint32_t best_e = 0xFFFFFFFFu;
+        float best_w = -1.0f;
+        #pragma unroll
+        for (uint32_t k = 0u; k < 8u; ++k) {
+            uint32_t e = s_route[base + k];
+            if (e < 256u) {
+                if (s_res[e]) {
+                    has_hit = true;
+                } else if (s_has_pin[e]) {
+                    float w = __uint_as_float(s_route[base + 8u + k]);
+                    if (w > best_w) { best_w = w; best_e = e; }
+                }
+            }
+        }
+        if (!has_hit && best_e < 256u) s_force[best_e] = 1u;
+    }
+    __syncthreads();
+
+    // 3. Rescue selection + compact ring slot allocation.
+    const bool want = (!is_resident) && (paddr != 0ull) && (appearances > 0u) &&
+        (s_force[tid] != 0u || (must_thresh > 0.0f && max_w >= must_thresh) || eff_wt >= pin_thresh);
+    uint32_t sel = want ? 1u : 0u;
+    uint32_t inc = sel;
+    #pragma unroll
+    for (uint32_t d = 1u; d < 32u; d <<= 1u) {
+        uint32_t up = __shfl_up(inc, d, 32);
+        if (lane >= d) inc += up;
+    }
+    if (lane == 31u) s_wsum[wid] = inc;
+    uint32_t local_idx = inc - sel;
+    __syncthreads();
+
+    if (tid == 0u) {
+        uint32_t tot = 0u;
+        #pragma unroll
+        for (uint32_t w = 0u; w < 8u; ++w) {
+            uint32_t wn = s_wsum[w];
+            s_wsum[w] = tot;
+            tot += wn;
+        }
+        uint32_t cap = (ring_cap < 64u) ? ring_cap : 64u;
+        s_tot_sel = (tot < cap) ? tot : cap;
+        copy_hdr[0] = s_tot_sel;
+        copy_hdr[1] = 0u;
+    }
+    __syncthreads();
+
+    uint32_t idx = local_idx + s_wsum[wid];
+    uint32_t rcap = (ring_cap < 64u) ? ring_cap : 64u;
+    bool pulled = want && (idx < rcap);
+    uint32_t final_slot = sl;
+    if (pulled) {
+        uint32_t ring_slot = vram_cap + idx;
+        final_slot = ring_slot;
+        slot_table[tid] = ring_slot;
+        copy_hdr[2u + 4u * idx] = static_cast<uint32_t>(paddr & 0xFFFFFFFFull);
+        copy_hdr[3u + 4u * idx] = static_cast<uint32_t>(paddr >> 32);
+        copy_hdr[4u + 4u * idx] = ring_slot;
+        copy_hdr[5u + 4u * idx] = 0u;
+    }
+
+    if (telemetry != nullptr) {
+        uint32_t h_cnt = is_resident ? appearances : 0u;
+        uint32_t r_cnt = pulled ? 1u : 0u;
+        uint32_t s_cnt = (!is_resident && !pulled) ? appearances : 0u;
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            h_cnt += __shfl_xor(h_cnt, off, 32);
+            r_cnt += __shfl_xor(r_cnt, off, 32);
+            s_cnt += __shfl_xor(s_cnt, off, 32);
+        }
+        if (lane == 0u) {
+            if (h_cnt) atomicAdd(&telemetry[0], h_cnt);
+            if (r_cnt) atomicAdd(&telemetry[1], r_cnt);
+            if (s_cnt) atomicAdd(&telemetry[2], s_cnt);
+        }
+    }
+
+    // 4. Build grouped MoE `work[]` & `pairs[]` immediately in the same block!
+    uint32_t cnt = (final_slot != 0xFFFFFFFFu) ? appearances : 0u;
+    uint32_t nw = (cnt + 15u) >> 4;
+    uint32_t w_inc = nw, o_inc = cnt;
+    #pragma unroll
+    for (uint32_t d = 1u; d < 32u; d <<= 1u) {
+        uint32_t w_up = __shfl_up(w_inc, d, 32);
+        uint32_t o_up = __shfl_up(o_inc, d, 32);
+        if (lane >= d) { w_inc += w_up; o_inc += o_up; }
+    }
+    if (lane == 31u) { s_wsum[wid] = w_inc; s_osum[wid] = o_inc; }
+    uint32_t wi0 = w_inc - nw;
+    uint32_t off = o_inc - cnt;
+    __syncthreads();
+
+    if (tid == 0u) {
+        uint32_t wt = 0u, ot = 0u;
+        #pragma unroll
+        for (uint32_t w = 0u; w < 8u; ++w) {
+            uint32_t wn = s_wsum[w], on = s_osum[w];
+            s_wsum[w] = wt;
+            s_osum[w] = ot;
+            wt += wn;
+            ot += on;
+        }
+        s_tot_sel = wt;
+    }
+    __syncthreads();
+
+    wi0 += s_wsum[wid];
+    off += s_osum[wid];
+    if (cnt > 0u) {
+        uint32_t dst = off;
+        if (np_total <= 64u) {
+            uint64_t m = hit_mask;
+            while (m != 0ull) {
+                uint32_t q = static_cast<uint32_t>(__ffsll(static_cast<long long>(m)) - 1);
+                pairs[dst++] = q;
+                m &= m - 1ull;
+            }
+        } else {
+            for (uint32_t r = 0u; r < rows; ++r) {
+                const uint32_t base = r * 16u;
+                #pragma unroll
+                for (uint32_t k = 0u; k < 8u; ++k) {
+                    if (s_route[base + k] == tid) pairs[dst++] = r * 8u + k;
+                }
+            }
+        }
+        for (uint32_t p = 0u; p < cnt; p += 16u) {
+            uint32_t k = wi0 + (p >> 4);
+            work[k * 4u + 0u] = final_slot;
+            work[k * 4u + 1u] = off + p;
+            work[k * 4u + 2u] = min(16u, cnt - p);
+            work[k * 4u + 3u] = 0u;
+        }
+    }
+
+    uint32_t wcap = rows * 8u;
+    uint32_t tot_nw = s_tot_sel;
+    for (uint32_t k = tot_nw + tid; k < wcap; k += 256u) {
+        work[k * 4u + 0u] = 0u;
+        work[k * 4u + 1u] = 0u;
+        work[k * 4u + 2u] = 0u;
+        work[k * 4u + 3u] = 0u;
     }
 }

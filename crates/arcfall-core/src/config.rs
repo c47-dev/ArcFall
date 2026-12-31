@@ -176,7 +176,7 @@ impl Default for TideConfig {
     }
 }
 
-/// Top-level SmallTide engine configuration.
+/// Top-level ArcFall engine configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineConfig {
     /// Cast BF16 dense attention projections, loop controllers, and lm_head to FP8 E4M3 on load.

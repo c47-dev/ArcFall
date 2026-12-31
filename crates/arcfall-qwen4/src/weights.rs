@@ -11,8 +11,8 @@
 
 use crate::config::{Qwen4Config, Qwen4LayerKind};
 use crate::packer::ShardedSafetensors;
-use arcfall_core::backend::GemvSegment;
 use arcfall_core::{ComputeBackend, DeviceBuf, PinnedBuf, Result, ArcFallError, Stream};
+pub use arcfall_core::{matmul_multi_rows, LinearWeight as Qwen4LinearWeight};
 use arcfall_io::quant::{bf16_to_f32, f32_to_fp8_e4m3fn};
 use std::path::Path;
 use std::sync::Arc;
@@ -28,34 +28,8 @@ pub enum DensePrecision {
     Q4,
 }
 
-/// Linear weight stored in GPU VRAM (FP8 E4M3FN, Q4_0 group-32, BF16, or F32).
-pub enum Qwen4LinearWeight {
-    Fp8 {
-        w: DeviceBuf,
-        scales: DeviceBuf,
-        n_rows: usize,
-        k_cols: usize,
-    },
-    Q4 {
-        w: DeviceBuf,
-        scales: DeviceBuf,
-        n_rows: usize,
-        k_cols: usize,
-    },
-    Bf16 {
-        w: DeviceBuf,
-        n_rows: usize,
-        k_cols: usize,
-    },
-    F32 {
-        w: DeviceBuf,
-        n_rows: usize,
-        k_cols: usize,
-    },
-}
-
 #[inline]
-fn f32_to_f16_bits(v: f32) -> u16 {
+pub(crate) fn f32_to_f16_bits(v: f32) -> u16 {
     let bits = v.to_bits();
     let sign = ((bits >> 16) & 0x8000) as u16;
     let exp = ((bits >> 23) & 0xFF) as i32;
@@ -83,7 +57,7 @@ fn f32_to_f16_bits(v: f32) -> u16 {
 }
 
 #[inline]
-fn f16_bits_to_f32(h: u16) -> f32 {
+pub(crate) fn f16_bits_to_f32(h: u16) -> f32 {
     let sign = ((h as u32) & 0x8000) << 16;
     let exp = ((h >> 10) & 0x1F) as u32;
     let mant = (h & 0x03FF) as u32;
@@ -104,210 +78,6 @@ fn f16_bits_to_f32(h: u16) -> f32 {
         return f32::from_bits(sign | 0x7F80_0000 | (mant << 13));
     }
     f32::from_bits(sign | ((exp + 127 - 15) << 23) | (mant << 13))
-}
-
-impl Qwen4LinearWeight {
-    #[inline]
-    pub fn dims(&self) -> (usize, usize) {
-        match *self {
-            Self::Fp8 { n_rows, k_cols, .. }
-            | Self::Q4 { n_rows, k_cols, .. }
-            | Self::Bf16 { n_rows, k_cols, .. }
-            | Self::F32 { n_rows, k_cols, .. } => (n_rows, k_cols),
-        }
-    }
-
-    #[inline]
-    pub fn seg(&self, x: DeviceBuf, y: DeviceBuf) -> GemvSegment {
-        match *self {
-            Self::Fp8 { w, scales, n_rows, k_cols } => GemvSegment {
-                w,
-                row_scales: Some(scales),
-                x,
-                y,
-                n_rows,
-                k_cols,
-                is_bf16: false,
-            },
-            Self::Q4 { w, scales, n_rows, k_cols } => GemvSegment {
-                w,
-                row_scales: Some(scales),
-                x,
-                y,
-                n_rows,
-                k_cols,
-                is_bf16: false,
-            },
-            Self::Bf16 { w, n_rows, k_cols } => GemvSegment {
-                w,
-                row_scales: None,
-                x,
-                y,
-                n_rows,
-                k_cols,
-                is_bf16: true,
-            },
-            Self::F32 { w, n_rows, k_cols } => GemvSegment {
-                w,
-                row_scales: None,
-                x,
-                y,
-                n_rows,
-                k_cols,
-                is_bf16: false,
-            },
-        }
-    }
-
-    pub fn matmul_rows<B: ComputeBackend>(
-        &self,
-        backend: &B,
-        y: DeviceBuf,
-        x: DeviceBuf,
-        rows: usize,
-        stream: Stream,
-    ) -> Result<()> {
-        match *self {
-            Self::Fp8 { w, scales, n_rows, k_cols } => {
-                if rows == 1 {
-                    backend.gemv_fp8(y, x, w, scales, n_rows, k_cols, stream)
-                } else if rows <= 8 {
-                    backend.gemm_fp8_rows_decode(y, x, w, scales, rows, n_rows, k_cols, stream)
-                } else {
-                    backend.gemm_fp8_rows(y, x, w, scales, rows, n_rows, k_cols, stream)
-                }
-            }
-            Self::Q4 { w, scales, n_rows, k_cols } => {
-                backend.gemm_q4_0_rows(y, x, w, scales, rows, n_rows, k_cols, stream)
-            }
-            Self::Bf16 { w, n_rows, k_cols } => {
-                if rows == 1 {
-                    backend.gemv_bf16(y, x, w, n_rows, k_cols, stream)
-                } else {
-                    backend.gemm_bf16_rows(y, x, w, rows, n_rows, k_cols, stream)
-                }
-            }
-            Self::F32 { w, n_rows, k_cols } => {
-                if rows == 1 {
-                    backend.gemv_f32(y, x, w, n_rows, k_cols, stream)
-                } else {
-                    backend.gemm_f32_rows(y, x, w, rows, n_rows, k_cols, stream)
-                }
-            }
-        }
-    }
-
-    pub fn matmul_swiglu_rows<B: ComputeBackend>(
-        &self,
-        backend: &B,
-        y: DeviceBuf,
-        g: DeviceBuf,
-        u: DeviceBuf,
-        rows: usize,
-        stream: Stream,
-    ) -> Result<()> {
-        match *self {
-            Self::Fp8 { w, scales, n_rows, k_cols } => {
-                backend.gemm_fp8_swiglu_rows(y, g, u, w, scales, rows, n_rows, k_cols, stream)
-            }
-            Self::Q4 { k_cols, .. } | Self::Bf16 { k_cols, .. } | Self::F32 { k_cols, .. } => {
-                backend.silu_mul(g, g, u, rows * k_cols, stream)?;
-                self.matmul_rows(backend, y, g, rows, stream)
-            }
-        }
-    }
-
-    fn free<B: ComputeBackend>(&self, backend: &B) {
-        match *self {
-            Self::Fp8 { w, scales, .. } | Self::Q4 { w, scales, .. } => {
-                let _ = backend.free_device(w);
-                let _ = backend.free_device(scales);
-            }
-            Self::Bf16 { w, .. } | Self::F32 { w, .. } => {
-                let _ = backend.free_device(w);
-            }
-        }
-    }
-}
-
-/// Batched multi-projection helper:
-/// - For `rows == 1`: fuses ALL segments (FP8/BF16 + F32) into 1 `gemv_multi` launch.
-/// - For `rows >= 2`: groups tensor-core-eligible FP8/BF16 segments (`n_rows % 16 == 0 && k_cols % 32 == 0`)
-///   into a dedicated `gemv_multi_rows` call so DFlash2 verify (`rows = 8`) & prefill hit full WMMA
-///   Tensor Cores on both Blackwell and RDNA 4, while tiny F32 segments (`in_proj_a/b`, `hc.inject`,
-///   `router_w`, `shared_expert_gate`) run together without disabling WMMA for the big matrices!
-pub fn matmul_multi_rows<B: ComputeBackend>(
-    backend: &B,
-    items: &[(&Qwen4LinearWeight, DeviceBuf, DeviceBuf)], // (weight, x, y)
-    rows: usize,
-    stream: Stream,
-) -> Result<()> {
-    if rows == 1 {
-        let mut segs = Vec::with_capacity(items.len());
-        for &(w, x, y) in items {
-            segs.push(w.seg(x, y));
-        }
-        return backend.gemv_multi(&segs, stream);
-    }
-
-    if rows > 64 {
-        // Group FP8 projections sharing the exact same `x` input into ONE `gemm_fp8_multi_rows` call
-        // so `x -> FP16` conversion runs ONCE instead of 2-4x per subblock!
-        let mut fp8_groups: Vec<(DeviceBuf, usize, Vec<(DeviceBuf, DeviceBuf, DeviceBuf, usize)>)> = Vec::new();
-        let mut others: Vec<(&Qwen4LinearWeight, DeviceBuf, DeviceBuf)> = Vec::new();
-        for &(w, x, y) in items {
-            if let Qwen4LinearWeight::Fp8 { w: wbuf, scales, n_rows, k_cols } = *w {
-                if let Some(grp) = fp8_groups.iter_mut().find(|g| g.0 == x && g.1 == k_cols) {
-                    grp.2.push((y, wbuf, scales, n_rows));
-                } else {
-                    fp8_groups.push((x, k_cols, vec![(y, wbuf, scales, n_rows)]));
-                }
-            } else {
-                others.push((w, x, y));
-            }
-        }
-        for (x, k_cols, outs) in fp8_groups {
-            backend.gemm_fp8_multi_rows(x, &outs, rows, k_cols, stream)?;
-        }
-        for (w, x, y) in others {
-            w.matmul_rows(backend, y, x, rows, stream)?;
-        }
-        return Ok(());
-    }
-
-    let mut fp8_wmma = Vec::new();
-    let mut bf16_wmma = Vec::new();
-    let mut rest_segs = Vec::new();
-    let mut rest_items = Vec::new();
-
-    for &(w, x, y) in items {
-        let sg = w.seg(x, y);
-        let aligned = sg.n_rows % 16 == 0 && sg.k_cols % 32 == 0;
-        if aligned && !sg.is_bf16 && sg.row_scales.is_some() {
-            fp8_wmma.push(sg);
-        } else if aligned && sg.is_bf16 {
-            bf16_wmma.push(sg);
-        } else {
-            rest_segs.push(sg);
-            rest_items.push((w, x, y));
-        }
-    }
-
-    if !fp8_wmma.is_empty() {
-        backend.gemv_multi_rows(&fp8_wmma, rows, stream)?;
-    }
-    if !bf16_wmma.is_empty() {
-        backend.gemv_multi_rows(&bf16_wmma, rows, stream)?;
-    }
-    if !rest_items.is_empty() {
-        // Dispatch F32 projections (router_w [256,2048], in_proj_a/b [32,2048]) through `gemm_f32_rows`
-        // so `rows <= 8` hits `smalltide_gemm_f32_rows_few` (K_TILE=1024, <= 32 KB SMEM, ZERO Blackwell
-        // >48 KB carveout flush and 15x faster than scalar `gemv_multi_rows`!).
-        for (w, x, y) in rest_items {
-            w.matmul_rows(backend, y, x, rows, stream)?;
-        }
-    }
-    Ok(())
 }
 
 /// Hyper-Connection GatedResidual weights (`attn_hyper_connection`, `mlp_hyper_connection`, final mixer).
@@ -421,7 +191,7 @@ impl<'a, B: ComputeBackend> Uploader<'a, B> {
         Ok(dev)
     }
 
-    fn upload_f32(&mut self, vals: &[f32]) -> Result<DeviceBuf> {
+    pub(crate) fn upload_f32(&mut self, vals: &[f32]) -> Result<DeviceBuf> {
         let bytes = unsafe { std::slice::from_raw_parts(vals.as_ptr() as *const u8, vals.len() * 4) };
         self.upload_bytes(bytes)
     }

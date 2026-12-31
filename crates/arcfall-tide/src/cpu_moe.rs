@@ -24,7 +24,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
 // Default Qwen4 Mapped coherent DoorbellRing constants (kept exported for 1:1 backwards compatibility
-// with `smalltide_qwen4_doorbell_*` in `qwen4_ops.{cuh,hip}`).
+// with `arcfall_qwen4_doorbell_*` in `qwen4_ops.{cuh,hip}`).
 pub const DOORBELL_HEADER_BYTES: usize = 64;
 pub const DOORBELL_OFF_REQ_SEQ: usize = 0;
 pub const DOORBELL_OFF_DONE_SEQ: usize = 8;
@@ -40,7 +40,7 @@ pub const DOORBELL_OFF_OUT_F32: usize = 21_056;
 pub const DOORBELL_LAYER_STRIDE: usize = 545_344;
 
 // NemoChonk Mapped coherent DoorbellRing constants (`top_k = 10`, `rows <= 8` -> `max_pairs = 80`,
-// `latent_hidden = 768`; matches `smalltide_nemochonk_doorbell_*` in `nemochonk_ops.{cuh,hip}`).
+// `latent_hidden = 768`; matches `arcfall_nemochonk_doorbell_*` in `nemochonk_ops.{cuh,hip}`).
 pub const NC_DOORBELL_OFF_IDS: usize = 64;
 pub const NC_DOORBELL_OFF_WTS: usize = 320;
 pub const NC_DOORBELL_OFF_MISS_PAIR: usize = 832;

@@ -193,7 +193,7 @@ mod tests {
         // Layer 20 had no new demand: history kept.
         assert!((p.scores[20 * 128 + 7] - 1.0).abs() < 1e-6);
 
-        let tmp = std::env::temp_dir().join("smalltide_priors_test.json");
+        let tmp = std::env::temp_dir().join("arcfall_priors_test.json");
         p.save_to_file(&tmp).unwrap();
         let loaded = TidePriors::load_from_file(&tmp).unwrap();
         let _ = fs::remove_file(&tmp);

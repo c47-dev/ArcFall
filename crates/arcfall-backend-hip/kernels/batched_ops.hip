@@ -1,8 +1,8 @@
-// SmallTide RDNA 4 (gfx1201) Parallel Batched Kernels for Concurrent Requests,
+// ArcFall RDNA 4 (gfx1201) Parallel Batched Kernels for Concurrent Requests,
 // Chunked Prefill, and `dspark` Speculative Verification:
-// 1. `smalltide_gemm_fp8_e4m3_batched_f32`: reuses each FP8 weight load across up to 8 tokens!
-// 2. `smalltide_gemm_nvfp4_batched_f32`   : unpacks each NVFP4 block ONCE across up to 8 tokens!
-// 3. `smalltide_paged_flash_decode_fp8_split`: batched PagedAttention across `num_seqs` concurrent users!
+// 1. `arcfall_gemm_fp8_e4m3_batched_f32`: reuses each FP8 weight load across up to 8 tokens!
+// 2. `arcfall_gemm_nvfp4_batched_f32`   : unpacks each NVFP4 block ONCE across up to 8 tokens!
+// 3. `arcfall_paged_flash_decode_fp8_split`: batched PagedAttention across `num_seqs` concurrent users!
 
 // ---------------------------------------------------------------------------
 // 1. Batched FP8 E4M3FN GEMM: Y[b, n] = sum_k X[b, k] * (W_fp8[n, k] * row_scale[n])
@@ -10,7 +10,7 @@
 //    Grid : (ceil(N / 4), ceil(B / 8), 1)
 //    Block: (128, 1, 1) -> 4 Wave32 warps, 1 warp per output row
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_gemm_fp8_e4m3_batched_f32(
+extern "C" __global__ void arcfall_gemm_fp8_e4m3_batched_f32(
     float* __restrict__ y,             // [B, N]
     const float* __restrict__ x,       // [B, K]
     const uint8_t* __restrict__ w_fp8, // [N, K]
@@ -89,7 +89,7 @@ extern "C" __global__ void smalltide_gemm_fp8_e4m3_batched_f32(
 //    Grid : (ceil(N / 4), ceil(B / 8), 1)
 //    Block: (128, 1, 1)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_gemm_nvfp4_batched_f32(
+extern "C" __global__ void arcfall_gemm_nvfp4_batched_f32(
     float* __restrict__ y,                // [B, N]
     const float* __restrict__ x,          // [B, K]
     const uint8_t* __restrict__ w_packed, // [N, K/2]
@@ -175,7 +175,7 @@ extern "C" __global__ void smalltide_gemm_nvfp4_batched_f32(
 //    Grid : (n_kv_heads, num_splits, num_seqs) -> processes ALL concurrent users in 1 launch!
 //    Block: (128, 1, 1)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_paged_flash_decode_fp8_split(
+extern "C" __global__ void arcfall_paged_flash_decode_fp8_split(
     float* __restrict__ partial_out,       // [num_seqs, n_q_heads, num_splits, 128]
     float* __restrict__ partial_m,         // [num_seqs, n_q_heads, num_splits]
     float* __restrict__ partial_l,         // [num_seqs, n_q_heads, num_splits]

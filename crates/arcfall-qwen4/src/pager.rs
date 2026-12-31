@@ -283,6 +283,12 @@ pub struct Qwen4TidePager<B: ComputeBackend> {
     doorbell_ring: Option<(DeviceBuf, PinnedBuf)>,
     doorbell_coord: Option<arcfall_tide::cpu_moe::DoorbellCoordinator>,
     doorbell_seq: u64,
+    /// Pure-GPU Autonomous Rescue buffers (`121 KiB` VRAM total: zero CPU mailbox round-trips!).
+    gpu_auto_pinned_addrs: Option<DeviceBuf>,
+    gpu_auto_copy_hdr: Option<DeviceBuf>,
+    gpu_auto_decode_heat: Option<DeviceBuf>,
+    gpu_auto_telemetry: Option<DeviceBuf>,
+    gpu_auto_dirty: bool,
     pub stats: Qwen4PagerStats,
     pub vram_bytes: usize,
     /// Live `/expert-map` telemetry (routes captured ONLY when `watch_routes` is enabled).
@@ -858,6 +864,11 @@ impl<B: ComputeBackend> Qwen4TidePager<B> {
             doorbell_ring: None,
             doorbell_coord: None,
             doorbell_seq: 0,
+            gpu_auto_pinned_addrs: None,
+            gpu_auto_copy_hdr: None,
+            gpu_auto_decode_heat: None,
+            gpu_auto_telemetry: None,
+            gpu_auto_dirty: false,
             stats,
             vram_bytes,
             watch_routes: false,
@@ -1652,7 +1663,7 @@ impl<B: ComputeBackend> Qwen4TidePager<B> {
         Ok(self.mb_ticket)
     }
 
-    /// Queues the GPU-side routing write (`smalltide_rescue_write_route`) into coherent host-mapped
+    /// Queues the GPU-side routing write (`arcfall_rescue_write_route`) into coherent host-mapped
     /// RAM for `layer`. Must be queued right after `qwen4_router_softmax_topk8` and BEFORE `shared_mlp`
     /// so the host can read routing & DMA misses overlapped with `shared_mlp`!
     pub fn queue_mailbox_write_route(
@@ -1676,7 +1687,7 @@ impl<B: ComputeBackend> Qwen4TidePager<B> {
     }
 
     /// Queues the GPU-side spin-wait + GL2 invalidate + slot_table patch kernel
-    /// (`smalltide_rescue_wait_and_patch`) right after `shared_mlp` and BEFORE the layer's MoE kernel.
+    /// (`arcfall_rescue_wait_and_patch`) right after `shared_mlp` and BEFORE the layer's MoE kernel.
     /// When `allow_zero_copy` is true and `gpu_pull` is active (default ON; opt-out via
     /// `ARCFALL_NO_ZERO_COPY_MOE=1`), skips `rescue_pull_slabs` and returns `Some((copy_slice, vram_cap))`
     /// so `moe_w13/w2_grouped_wmma2_zc` reads non-resident slabs directly over PCIe!
@@ -1720,11 +1731,261 @@ impl<B: ComputeBackend> Qwen4TidePager<B> {
         Ok(zc_out)
     }
 
+    /// Initializes Pure-GPU Autonomous Rescue (`121 KiB` VRAM: zero CPU mailbox round-trips!).
+    /// Opt-out via `ARCFALL_NO_GPU_AUTO_RESCUE=1`.
+    pub fn ensure_gpu_auto_init(&mut self, stream: Stream) -> Result<bool> {
+        if self.all_resident || self.num_experts != 256 {
+            return Ok(false);
+        }
+        static NO_GPU_AUTO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *NO_GPU_AUTO.get_or_init(|| std::env::var_os("ARCFALL_NO_GPU_AUTO_RESCUE").is_some()) {
+            return Ok(false);
+        }
+        if !self.ram_pinned_chunks.iter().any(|c| c.1.is_some()) {
+            return Ok(false);
+        }
+        if self.gpu_auto_pinned_addrs.is_none() {
+            let addrs_bytes = self.num_layers * self.num_experts * 8;
+            let hdr_bytes = QWEN4_MB_COPY_STRIDE * 4;
+            let heat_bytes = self.num_layers * self.num_experts * 4;
+            let tel_bytes = 16usize;
+            let p_addrs = self.backend.alloc_device(addrs_bytes)?;
+            let p_hdr = self.backend.alloc_device(hdr_bytes)?;
+            let p_heat = self.backend.alloc_device(heat_bytes)?;
+            let p_tel = self.backend.alloc_device(tel_bytes)?;
+            self.backend.zero_f32(p_heat, self.num_layers * self.num_experts, stream)?;
+            self.backend.zero_f32(p_tel, 4, stream)?;
+            self.gpu_auto_pinned_addrs = Some(p_addrs);
+            self.gpu_auto_copy_hdr = Some(p_hdr);
+            self.gpu_auto_decode_heat = Some(p_heat);
+            self.gpu_auto_telemetry = Some(p_tel);
+            let _ = self.ensure_mailbox_init();
+            self.sync_gpu_auto_pinned_addrs(stream)?;
+            eprintln!(
+                "[qwen4-tide] Pure-GPU Autonomous Rescue active (0 CPU round-trips, {:.1} KiB VRAM)",
+                (addrs_bytes + hdr_bytes + heat_bytes + tel_bytes) as f64 / 1024.0,
+            );
+        }
+        Ok(true)
+    }
+
+    /// Uploads `[num_layers, num_experts]` 64-bit GPU-mapped pinned RAM addresses to VRAM (`80 KiB`).
+    pub fn sync_gpu_auto_pinned_addrs(&self, stream: Stream) -> Result<()> {
+        let Some(dst_dev) = self.gpu_auto_pinned_addrs else {
+            return Ok(());
+        };
+        let total = self.num_layers * self.num_experts;
+        let mut addrs = vec![0u64; total];
+        for l in 0..self.num_layers {
+            for e in 0..self.num_experts {
+                if let ExpertTier::RamWarm(rslot) = self.tier_map[l][e] {
+                    if let Some(a) = self.pinned_ram_gpu_addr(rslot) {
+                        addrs[l * self.num_experts + e] = a;
+                    }
+                }
+            }
+        }
+        let nbytes = total * 8;
+        unsafe {
+            let dst = self.backend.pinned_as_mut_slice(self.dma_pinned)?;
+            let src = std::slice::from_raw_parts(addrs.as_ptr() as *const u8, nbytes);
+            dst[..nbytes].copy_from_slice(src);
+        }
+        self.backend.memcpy_h2d_async(dst_dev, 0, self.dma_pinned, 0, nbytes, stream)?;
+        self.backend.sync_stream(stream)
+    }
+
+    /// Reads back GPU-accumulated `decode_heat` (`40 KiB`) + `telemetry` (`16 B`) and resets them to 0.
+    pub fn sync_gpu_auto_heat_and_telemetry(&mut self, stream: Stream) -> Result<()> {
+        if let Some(h_dev) = self.gpu_auto_decode_heat {
+            let total = self.num_layers * self.num_experts;
+            let mut host_heat = vec![0.0f32; total];
+            let dst = unsafe {
+                std::slice::from_raw_parts_mut(host_heat.as_mut_ptr() as *mut u8, total * 4)
+            };
+            self.backend.memcpy_d2h_sync(dst, h_dev, 0, stream)?;
+            self.backend.zero_f32(h_dev, total, stream)?;
+            for l in 0..self.num_layers {
+                let base = l * self.num_experts;
+                for e in 0..self.num_experts {
+                    let w = host_heat[base + e];
+                    if w > 0.0 {
+                        self.decode_heat[l][e] += w;
+                        self.heat[l][e] += w;
+                        if self.priors_update {
+                            self.priors_weights[l][e] += w as f64;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(t_dev) = self.gpu_auto_telemetry {
+            let mut tel = [0u32; 4];
+            let dst = unsafe {
+                std::slice::from_raw_parts_mut(tel.as_mut_ptr() as *mut u8, 16)
+            };
+            self.backend.memcpy_d2h_sync(dst, t_dev, 0, stream)?;
+            self.backend.zero_f32(t_dev, 4, stream)?;
+            self.stats.vram_hits += tel[0] as u64;
+            self.stats.ram_rescues += tel[1] as u64;
+            self.stats.rescues_skipped += tel[2] as u64;
+        }
+        Ok(())
+    }
+
+    /// Queues Pure-GPU Autonomous Rescue planning + 64-CU slab pull for `layer` with ZERO CPU sync!
+    pub fn queue_gpu_auto_rescue(
+        &mut self,
+        layer: usize,
+        route_gpu: DeviceBuf,
+        rows: usize,
+        stream: Stream,
+    ) -> Result<()> {
+        let p_addrs = self.gpu_auto_pinned_addrs.expect("gpu_auto_pinned_addrs");
+        let p_hdr = self.gpu_auto_copy_hdr.expect("gpu_auto_copy_hdr");
+        let p_heat = self.gpu_auto_decode_heat.map(|b| {
+            let row_b = self.num_experts * 4;
+            b.slice(layer * row_b, row_b)
+        });
+        let p_tel = self.gpu_auto_telemetry;
+        let addr_row_b = self.num_experts * 8;
+        let addr_slice = p_addrs.slice(layer * addr_row_b, addr_row_b);
+
+        static PIN_THRESH: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+        let pin_t = PIN_THRESH
+            .get_or_init(|| {
+                std::env::var("ARCFALL_DECODE_PINNED_THRESHOLD")
+                    .ok()
+                    .and_then(|s| s.trim().parse::<f32>().ok())
+            })
+            .unwrap_or_else(|| (self.rescue_threshold * 0.4).min(0.04));
+        static ROW_DECAY: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+        let row_decay = *ROW_DECAY.get_or_init(|| {
+            std::env::var("ARCFALL_DECODE_ROW_DECAY")
+                .ok()
+                .and_then(|s| s.trim().parse::<f32>().ok())
+                .unwrap_or(1.0)
+                .clamp(0.2, 1.0)
+        });
+
+        self.backend.gpu_auto_rescue_plan(
+            self.slot_tables_gpu[layer],
+            addr_slice,
+            route_gpu,
+            p_hdr,
+            p_heat,
+            p_tel,
+            rows,
+            self.vram_cap,
+            self.ring_cap,
+            pin_t,
+            self.rescue_must_threshold,
+            row_decay,
+            stream,
+        )?;
+        self.backend.rescue_pull_slabs_vram(self.expert_pool, p_hdr, self.slab_bytes, stream)?;
+        self.gpu_auto_dirty = true;
+        Ok(())
+    }
+
+    /// Mega-fused Router Top-8 + Pure-GPU Auto-Rescue Plan + Grouped MoE Descriptor + Slab Pull
+    /// (eliminates 80 tiny sequential kernel launches per verify step!).
+    #[allow(clippy::too_many_arguments)]
+    pub fn queue_gpu_auto_route_rescue_group(
+        &mut self,
+        layer: usize,
+        router_logits: DeviceBuf,
+        route_gpu: DeviceBuf,
+        desc_gpu: DeviceBuf,
+        x16_gpu: DeviceBuf,
+        x_gpu: DeviceBuf,
+        hidden: usize,
+        rows: usize,
+        norm_topk_prob: bool,
+        stream: Stream,
+    ) -> Result<()> {
+        let p_addrs = self.gpu_auto_pinned_addrs.expect("gpu_auto_pinned_addrs");
+        let p_hdr = self.gpu_auto_copy_hdr.expect("gpu_auto_copy_hdr");
+        let p_heat = self.gpu_auto_decode_heat.map(|b| {
+            let row_b = self.num_experts * 4;
+            b.slice(layer * row_b, row_b)
+        });
+        let p_tel = self.gpu_auto_telemetry;
+        let addr_row_b = self.num_experts * 8;
+        let addr_slice = p_addrs.slice(layer * addr_row_b, addr_row_b);
+
+        static PIN_THRESH: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+        let pin_t = PIN_THRESH
+            .get_or_init(|| {
+                std::env::var("ARCFALL_DECODE_PINNED_THRESHOLD")
+                    .ok()
+                    .and_then(|s| s.trim().parse::<f32>().ok())
+            })
+            .unwrap_or_else(|| (self.rescue_threshold * 0.4).min(0.04));
+        static ROW_DECAY: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+        let row_decay = *ROW_DECAY.get_or_init(|| {
+            std::env::var("ARCFALL_DECODE_ROW_DECAY")
+                .ok()
+                .and_then(|s| s.trim().parse::<f32>().ok())
+                .unwrap_or(1.0)
+                .clamp(0.2, 1.0)
+        });
+
+        self.backend.moe_route_rescue_group_256(
+            router_logits,
+            route_gpu,
+            self.slot_tables_gpu[layer],
+            addr_slice,
+            p_hdr,
+            p_heat,
+            p_tel,
+            desc_gpu,
+            x16_gpu,
+            x_gpu,
+            hidden,
+            rows,
+            norm_topk_prob,
+            self.vram_cap,
+            self.ring_cap,
+            pin_t,
+            self.rescue_must_threshold,
+            row_decay,
+            stream,
+        )?;
+        self.backend.rescue_pull_slabs_vram(self.expert_pool, p_hdr, self.slab_bytes, stream)?;
+        self.gpu_auto_dirty = true;
+        Ok(())
+    }
+
     /// Restores any `slot_tables_gpu[layer]` that still has lazily-cached rescue-ring mappings
-    /// from an earlier mailbox pass. Must be called before any non-mailbox pass (prefill, batched
-    /// decode, or adaptive rebalance). No-op if clean.
+    /// from an earlier mailbox or Pure-GPU auto-rescue pass. Must be called before any non-mailbox
+    /// pass (prefill, batched decode, or adaptive rebalance). No-op if clean.
     pub fn flush_mailbox_dirty(&mut self, stream: Stream) -> Result<()> {
         let st_bytes = self.num_experts * 4;
+        if self.gpu_auto_dirty {
+            for l in 0..self.num_layers {
+                let off = l * st_bytes;
+                unsafe {
+                    let dst = self.backend.pinned_as_mut_slice(self.dma_pinned)?;
+                    let src = std::slice::from_raw_parts(
+                        self.slot_tables_host[l].as_ptr() as *const u8,
+                        st_bytes,
+                    );
+                    dst[off..off + st_bytes].copy_from_slice(src);
+                }
+                self.backend.memcpy_h2d_async(
+                    self.slot_tables_gpu[l],
+                    0,
+                    self.dma_pinned,
+                    off,
+                    st_bytes,
+                    stream,
+                )?;
+            }
+            self.backend.sync_stream(stream)?;
+            self.sync_gpu_auto_heat_and_telemetry(stream)?;
+            self.gpu_auto_dirty = false;
+        }
         let mut any = false;
         for l in 0..self.num_layers {
             if self.mb_dirty_slots[l].is_empty() {
@@ -1884,7 +2145,7 @@ impl<B: ComputeBackend> Qwen4TidePager<B> {
         let mut d_nvme_cnt = 0usize;
 
         for (pos_idx, &layer) in pending.iter().enumerate() {
-            // 1. Spin on coherent route sentinel written by `smalltide_rescue_write_route`.
+            // 1. Spin on coherent route sentinel written by `arcfall_rescue_write_route`.
             let row_ptr = match unsafe { self.backend.pinned_as_mut_slice(rhost) } {
                 Ok(sl) => sl[layer * QWEN4_MB_ROUTE_STRIDE * 4..].as_ptr() as *const u32,
                 Err(e) => {
@@ -2045,7 +2306,7 @@ impl<B: ComputeBackend> Qwen4TidePager<B> {
                 }
             }
 
-            // 4. Stage selected misses: Zero-WDDM GPU-Pull (`smalltide_rescue_pull_slabs` on compute_stream)
+            // 4. Stage selected misses: Zero-WDDM GPU-Pull (`arcfall_rescue_pull_slabs` on compute_stream)
             //    or fallback `copy_stream` SDMA (`ARCFALL_NO_GPU_PULL=1`).
             copy_ops.clear();
             if !selected.is_empty() && gpu_pull {
@@ -2906,6 +3167,7 @@ impl<B: ComputeBackend> Qwen4TidePager<B> {
             }
         }
         self.sync_doorbell_slab_ptrs();
+        let _ = self.sync_gpu_auto_pinned_addrs(stream);
         self.stats.bulk_promotions += rep.promoted as u64;
         self.maybe_save_priors(128);
         rep.elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -3205,6 +3467,7 @@ impl<B: ComputeBackend> Qwen4TidePager<B> {
             }
         }
         self.sync_doorbell_slab_ptrs();
+        let _ = self.sync_gpu_auto_pinned_addrs(stream);
         self.stats.bulk_promotions += rep.promoted as u64;
         self.maybe_save_priors(128);
         rep.elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -3655,6 +3918,16 @@ impl<B: ComputeBackend> Drop for Qwen4TidePager<B> {
     fn drop(&mut self) {
         self.maybe_save_priors(1);
         let _ = self.doorbell_coord.take();
+        for opt in [
+            self.gpu_auto_pinned_addrs,
+            self.gpu_auto_copy_hdr,
+            self.gpu_auto_decode_heat,
+            self.gpu_auto_telemetry,
+        ] {
+            if let Some(d) = opt {
+                let _ = self.backend.free_device(d);
+            }
+        }
         if let Some((d, p)) = self.doorbell_ring.take() {
             let _ = self.backend.free_device(d);
             let _ = self.backend.free_pinned(p);

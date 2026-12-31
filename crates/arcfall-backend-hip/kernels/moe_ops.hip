@@ -1,5 +1,5 @@
-// SmallTide RDNA 4 (gfx1201) Indirect MoE SwiGLU & Router Kernels
-// Matches `smalltide_io::stide_pack::ExpertSlabHeader` byte-for-byte.
+// ArcFall RDNA 4 (gfx1201) Indirect MoE SwiGLU & Router Kernels
+// Matches `arcfall_io::stide_pack::ExpertSlabHeader` byte-for-byte.
 
 struct ExpertSlabHeaderGpu {
     float w13_outer_scale;
@@ -132,7 +132,7 @@ __device__ __forceinline__ float dot_mxfp8_row_wave32(
 //   Block: (128, 1, 1) -> 4 Wave32 warps, each computes 1 (gate, up) pair
 //   `slot_table` maps `expert_id (0..127) -> slab slot index` (0xFFFFFFFF = skip!)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_moe_w13_swiglu_indirect(
+extern "C" __global__ void arcfall_moe_w13_swiglu_indirect(
     float* __restrict__ mid,                // [top_k, intermediate_size]
     const float* __restrict__ x,            // [hidden_size]
     const uint8_t* __restrict__ expert_pool,// contiguous slab pool
@@ -221,7 +221,7 @@ extern "C" __global__ void smalltide_moe_w13_swiglu_indirect(
 //   Block: (128, 1, 1) -> 4 warps, 1 warp per output hidden dim, zero atomics!
 //   Automatically computes exact renormalization if any Top-K expert has slot == 0xFFFFFFFF!
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_moe_w2_accum_indirect(
+extern "C" __global__ void arcfall_moe_w2_accum_indirect(
     float* __restrict__ out,                  // [hidden_size]
     const float* __restrict__ mid,            // [top_k, intermediate_size]
     const uint8_t* __restrict__ expert_pool,  // contiguous slab pool
@@ -365,7 +365,7 @@ __device__ __forceinline__ float moe_row_dot(uint32_t dtype_tag, const uint8_t* 
 
 //   mid[k][r] = SiTU(gate_r . x, up_r . x) for routed expert k (rows interleaved 2r / 2r+1).
 //   Grid: (ceil(I / 8), top_k), Block: 256 (8 warps, one intermediate row each)
-extern "C" __global__ void smalltide_moe_w13_decode(
+extern "C" __global__ void arcfall_moe_w13_decode(
     float* __restrict__ mid, const float* __restrict__ x, const uint8_t* __restrict__ pool,
     const uint32_t* __restrict__ slot_table, const uint32_t* __restrict__ topk_ids,
     uint64_t slab_stride, uint32_t hidden, uint32_t inter, float gate_cap, float up_cap
@@ -394,7 +394,7 @@ extern "C" __global__ void smalltide_moe_w13_decode(
 
 //   tmp[k][h] = w2_h . mid[k] (unweighted; 0 for a skipped expert).
 //   Grid: (ceil(H / 8), top_k), Block: 256
-extern "C" __global__ void smalltide_moe_w2_decode(
+extern "C" __global__ void arcfall_moe_w2_decode(
     float* __restrict__ tmp, const float* __restrict__ mid, const uint8_t* __restrict__ pool,
     const uint32_t* __restrict__ slot_table, const uint32_t* __restrict__ topk_ids,
     uint64_t slab_stride, uint32_t hidden, uint32_t inter
@@ -422,7 +422,7 @@ extern "C" __global__ void smalltide_moe_w2_decode(
 //   moe = sum_k w_k * renorm * tmp[k] (renorm over present experts); optionally fused with the
 //   post-MLP short conv and residual: out = residual + sconv(moe) (sconv_state non-null).
 //   Grid: ceil(H / 256), Block: 256
-extern "C" __global__ void smalltide_moe_post_decode(
+extern "C" __global__ void arcfall_moe_post_decode(
     float* __restrict__ out, const float* __restrict__ tmp, const uint32_t* __restrict__ slot_table,
     const uint32_t* __restrict__ topk_ids, const float* __restrict__ topk_w, uint32_t top_k,
     float* __restrict__ sconv_state, const float* __restrict__ sconv_w, const float* __restrict__ residual,
@@ -522,7 +522,7 @@ __device__ __forceinline__ void moe3_row_dot2(uint32_t tag, const uint8_t* __res
 }
 
 //   Grid: (ceil(I / 32), top_k), Block: 256 (8 warps x 4 intermediate rows)
-extern "C" __global__ void smalltide_moe_w13_decode3(
+extern "C" __global__ void arcfall_moe_w13_decode3(
     float* __restrict__ mid, const float* __restrict__ x, const uint8_t* __restrict__ pool,
     const uint32_t* __restrict__ slot_table, const uint32_t* __restrict__ topk_ids,
     uint64_t slab_stride, uint32_t hidden, uint32_t inter, float gate_cap, float up_cap
@@ -554,7 +554,7 @@ extern "C" __global__ void smalltide_moe_w13_decode3(
 }
 
 //   Grid: (ceil(H / 32), top_k), Block: 256 (8 warps x 4 output rows, 2 at a time)
-extern "C" __global__ void smalltide_moe_w2_decode3(
+extern "C" __global__ void arcfall_moe_w2_decode3(
     float* __restrict__ tmp, const float* __restrict__ mid, const uint8_t* __restrict__ pool,
     const uint32_t* __restrict__ slot_table, const uint32_t* __restrict__ topk_ids,
     uint64_t slab_stride, uint32_t hidden, uint32_t inter
@@ -679,7 +679,7 @@ __device__ __forceinline__ void moe_row_dot_rows(uint32_t dtype_tag, const uint8
 }
 
 //   mid[pair][i] = situ(w1_i . x[row], w3_i . x[row]).  Grid: (ceil(I / 8), M * 8), Block: 256
-extern "C" __global__ void smalltide_moe_w13_rows(
+extern "C" __global__ void arcfall_moe_w13_rows(
     float* __restrict__ mid, const float* __restrict__ x, const uint8_t* __restrict__ pool,
     const uint32_t* __restrict__ slot_table, const uint32_t* __restrict__ route, uint32_t rows,
     uint64_t slab_stride, uint32_t hidden, uint32_t inter, float gate_cap, float up_cap
@@ -718,7 +718,7 @@ extern "C" __global__ void smalltide_moe_w13_rows(
 }
 
 //   tmp[pair][h] = w2_h . mid[pair] (unweighted).  Grid: (ceil(H / 8), M * 8), Block: 256
-extern "C" __global__ void smalltide_moe_w2_rows(
+extern "C" __global__ void arcfall_moe_w2_rows(
     float* __restrict__ tmp, const float* __restrict__ mid, const uint8_t* __restrict__ pool,
     const uint32_t* __restrict__ slot_table, const uint32_t* __restrict__ route, uint32_t rows,
     uint64_t slab_stride, uint32_t hidden, uint32_t inter
@@ -754,6 +754,199 @@ extern "C" __global__ void smalltide_moe_w2_rows(
         #pragma unroll
         for (uint32_t i = 0u; i < MOE_MAXR; ++i) {
             if (i < nr) tmp[static_cast<size_t>(members[i]) * hidden + hh] = v[i] * os;
+        }
+    }
+}
+
+// =================================================================================================
+// Generic RDNA 4 MoE Router & Prefill Grouper (arbitrary num_experts <= 512/1024, top_k <= 16)
+// =================================================================================================
+
+extern "C" __global__ void arcfall_moe_router_softmax_topk_f32(
+    uint32_t* __restrict__ route,
+    const float* __restrict__ logits,
+    uint32_t num_experts,
+    uint32_t top_k,
+    uint32_t rows,
+    uint32_t row_stride_words,
+    uint32_t norm_topk_prob
+) {
+    uint32_t r = blockIdx.x;
+    if (r >= rows || top_k == 0u || top_k > 16u) return;
+    uint32_t tid = threadIdx.x;
+    uint32_t lane = tid & 31u;
+    uint32_t wid = tid >> 5;
+
+    __shared__ float s_warp[8];
+    __shared__ float s_max;
+    __shared__ float s_sum;
+    __shared__ float s_wval[8];
+    __shared__ uint32_t s_widx[8];
+    __shared__ uint32_t s_ids[16];
+    __shared__ float s_wts[16];
+
+    const float* row_lg = logits + static_cast<size_t>(r) * num_experts;
+    float local_max = -1e30f;
+    for (uint32_t e = tid; e < num_experts; e += 256u) {
+        local_max = fmaxf(local_max, row_lg[e]);
+    }
+    for (int off = 16; off > 0; off >>= 1) local_max = fmaxf(local_max, __shfl_xor(local_max, off, 32));
+    if (lane == 0u) s_warp[wid] = local_max;
+    __syncthreads();
+    if (tid == 0u) {
+        float m = s_warp[0];
+        for (uint32_t w = 1u; w < 8u; ++w) m = fmaxf(m, s_warp[w]);
+        s_max = m;
+    }
+    __syncthreads();
+
+    float local_sum = 0.0f;
+    for (uint32_t e = tid; e < num_experts; e += 256u) {
+        local_sum += expf(row_lg[e] - s_max);
+    }
+    for (int off = 16; off > 0; off >>= 1) local_sum += __shfl_xor(local_sum, off, 32);
+    if (lane == 0u) s_warp[wid] = local_sum;
+    __syncthreads();
+    if (tid == 0u) {
+        float s = 0.0f;
+        for (uint32_t w = 0u; w < 8u; ++w) s += s_warp[w];
+        s_sum = (s > 0.0f) ? (1.0f / s) : 0.0f;
+    }
+    __syncthreads();
+
+    for (uint32_t k = 0u; k < top_k; ++k) {
+        float bv = -1.0f;
+        uint32_t bi = 0xFFFFFFFFu;
+        for (uint32_t e = tid; e < num_experts; e += 256u) {
+            bool picked = false;
+            for (uint32_t prev = 0u; prev < k; ++prev) {
+                if (s_ids[prev] == e) { picked = true; break; }
+            }
+            if (!picked) {
+                float p = expf(row_lg[e] - s_max) * s_sum;
+                if (p > bv || (p == bv && e < bi)) {
+                    bv = p;
+                    bi = e;
+                }
+            }
+        }
+        for (int off = 16; off > 0; off >>= 1) {
+            float ov = __shfl_xor(bv, off, 32);
+            uint32_t oi = __shfl_xor(bi, off, 32);
+            if (ov > bv || (ov == bv && oi < bi)) { bv = ov; bi = oi; }
+        }
+        if (lane == 0u) { s_wval[wid] = bv; s_widx[wid] = bi; }
+        __syncthreads();
+        if (tid == 0u) {
+            float best_v = s_wval[0];
+            uint32_t best_i = s_widx[0];
+            for (uint32_t w = 1u; w < 8u; ++w) {
+                float ov = s_wval[w];
+                uint32_t oi = s_widx[w];
+                if (ov > best_v || (ov == best_v && oi < best_i)) { best_v = ov; best_i = oi; }
+            }
+            s_ids[k] = best_i;
+            s_wts[k] = best_v;
+        }
+        __syncthreads();
+    }
+
+    if (tid < top_k) {
+        float w = s_wts[tid];
+        if (norm_topk_prob != 0u) {
+            float tot = 0.0f;
+            for (uint32_t k = 0u; k < top_k; ++k) tot += s_wts[k];
+            if (tot > 1e-12f) w /= tot;
+        }
+        uint32_t* dst = route + static_cast<size_t>(r) * row_stride_words;
+        dst[tid] = s_ids[tid];
+        reinterpret_cast<float*>(dst + top_k)[tid] = w;
+    }
+}
+
+extern "C" __global__ void arcfall_moe_group_prefill_generic(
+    uint32_t* __restrict__ desc,
+    const uint32_t* __restrict__ route,
+    const uint32_t* __restrict__ slot_table,
+    uint32_t num_experts,
+    uint32_t top_k,
+    uint32_t route_stride_words,
+    uint32_t rows,
+    uint32_t item_pairs,
+    uint32_t pairs_off_u32,
+    uint32_t max_work
+) {
+    uint32_t tid = threadIdx.x;
+    __shared__ uint32_t s_cnt[512];
+    __shared__ uint32_t s_off[512];
+    __shared__ uint32_t s_cur[512];
+    __shared__ uint32_t s_wi0[512];
+    __shared__ uint32_t s_tot_nw;
+
+    for (uint32_t e = tid; e < num_experts; e += 256u) s_cnt[e] = 0u;
+    __syncthreads();
+
+    uint32_t total_pairs = rows * top_k;
+    for (uint32_t q = tid; q < total_pairs; q += 256u) {
+        uint32_t r = q / top_k;
+        uint32_t k = q % top_k;
+        uint32_t e = route[r * route_stride_words + k];
+        if (e < num_experts) atomicAdd(&s_cnt[e], 1u);
+    }
+    __syncthreads();
+
+    if (tid == 0u) {
+        uint32_t off = 0u;
+        uint32_t nw = 0u;
+        for (uint32_t e = 0u; e < num_experts; ++e) {
+            uint32_t c = s_cnt[e];
+            uint32_t sl = slot_table[e];
+            s_off[e] = off;
+            s_cur[e] = off;
+            s_wi0[e] = nw;
+            if (c > 0u && sl != 0xFFFFFFFFu) {
+                off += c;
+                nw += (c + item_pairs - 1u) / item_pairs;
+            }
+        }
+        s_tot_nw = nw;
+    }
+    __syncthreads();
+
+    uint32_t* work = desc;
+    uint32_t* pairs = desc + pairs_off_u32;
+
+    for (uint32_t e = tid; e < num_experts; e += 256u) {
+        uint32_t cnt = s_cnt[e];
+        uint32_t slot = slot_table[e];
+        if (cnt > 0u && slot != 0xFFFFFFFFu) {
+            uint32_t off = s_off[e];
+            uint32_t wi = s_wi0[e];
+            for (uint32_t p = 0u; p < cnt; p += item_pairs, ++wi) {
+                if (wi < max_work) {
+                    work[wi * 4u + 0u] = slot;
+                    work[wi * 4u + 1u] = off + p;
+                    work[wi * 4u + 2u] = min(item_pairs, cnt - p);
+                    work[wi * 4u + 3u] = 0u;
+                }
+            }
+        }
+    }
+    uint32_t tot_nw = s_tot_nw;
+    for (uint32_t k = tot_nw + tid; k < max_work; k += 256u) {
+        work[k * 4u + 0u] = 0u;
+        work[k * 4u + 1u] = 0u;
+        work[k * 4u + 2u] = 0u;
+        work[k * 4u + 3u] = 0u;
+    }
+
+    for (uint32_t q = tid; q < total_pairs; q += 256u) {
+        uint32_t r = q / top_k;
+        uint32_t k = q % top_k;
+        uint32_t e = route[r * route_stride_words + k];
+        if (e < num_experts && slot_table[e] != 0xFFFFFFFFu) {
+            uint32_t dst = atomicAdd(&s_cur[e], 1u);
+            pairs[dst] = q;
         }
     }
 }

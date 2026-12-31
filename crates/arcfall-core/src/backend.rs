@@ -1,7 +1,7 @@
 //! Swappable GPU/CPU compute backend trait (HAL).
 //!
 //! Phase 1 implements this trait in `arcfall-backend-hip` (dynamic `amdhip64_7.dll` + `.hsaco`).
-//! Future backends (`smalltide-backend-cuda`, `smalltide-backend-vulkan`) drop in behind this trait
+//! Future backends (`arcfall-backend-cuda`, `arcfall-backend-vulkan`) drop in behind this trait
 //! without touching model, Tide, or server crates.
 
 use crate::error::Result;
@@ -1783,5 +1783,147 @@ pub trait ComputeBackend: Send + Sync {
         _stream: Stream,
     ) -> Result<()> {
         Err(crate::ArcFallError::Unsupported("gemm_q4_0_rows".into()))
+    }
+
+    /// Dense NVFP4 (ModelOpt group-16) GEMV/GEMM (`rows >= 1`, `k_cols % 16 == 0`).
+    /// Dispatches GEMV for `rows == 1`, batched FMA for small rows, and RDNA 4 WMMA for `rows >= 12`.
+    #[allow(clippy::too_many_arguments)]
+    fn gemm_nvfp4_rows(
+        &self,
+        _y: DeviceBuf,
+        _x: DeviceBuf,
+        _w_packed: DeviceBuf,
+        _w_scales: DeviceBuf,
+        _outer_scale: f32,
+        _rows: usize,
+        _n_rows: usize,
+        _k_cols: usize,
+        _stream: Stream,
+    ) -> Result<()> {
+        Err(crate::ArcFallError::Unsupported("gemm_nvfp4_rows".into()))
+    }
+
+    /// Dense Q3_0 (3.5 bpw symmetric mid-riser, group-32) RDNA 4 WMMA GEMM (`rows >= 1`, `k_cols % 64 == 0`).
+    #[allow(clippy::too_many_arguments)]
+    fn gemm_q3_0_rows(
+        &self,
+        _y: DeviceBuf,
+        _x: DeviceBuf,
+        _w_q3: DeviceBuf,
+        _scales_f16: DeviceBuf,
+        _rows: usize,
+        _n_rows: usize,
+        _k_cols: usize,
+        _stream: Stream,
+    ) -> Result<()> {
+        Err(crate::ArcFallError::Unsupported("gemm_q3_0_rows".into()))
+    }
+
+    /// Shared-input multi-projection NVFP4 GEMM: converts `x` -> FP16 ONCE and runs
+    /// NVFP4 WMMA GEMM for every `(y, w_packed, w_scales, outer_scale, n_rows)` sharing `x`.
+    fn gemm_nvfp4_multi_rows(
+        &self,
+        x: DeviceBuf,
+        outs: &[(DeviceBuf, DeviceBuf, DeviceBuf, f32, usize)],
+        rows: usize,
+        k_cols: usize,
+        stream: Stream,
+    ) -> Result<()> {
+        for &(y, w, sc, os, n) in outs {
+            self.gemm_nvfp4_rows(y, x, w, sc, os, rows, n, k_cols, stream)?;
+        }
+        Ok(())
+    }
+
+    /// Shared-input multi-projection Q3_0 GEMM: converts `x` -> FP16 ONCE and runs
+    /// Q3_0 WMMA GEMM for every `(y, w_q3, scales_f16, n_rows)` sharing `x`.
+    fn gemm_q3_0_multi_rows(
+        &self,
+        x: DeviceBuf,
+        outs: &[(DeviceBuf, DeviceBuf, DeviceBuf, usize)],
+        rows: usize,
+        k_cols: usize,
+        stream: Stream,
+    ) -> Result<()> {
+        for &(y, w, sc, n) in outs {
+            self.gemm_q3_0_rows(y, x, w, sc, rows, n, k_cols, stream)?;
+        }
+        Ok(())
+    }
+
+    /// Pure-GPU Autonomous Rescue Planner (eliminates 40x GPU<->CPU mailbox spin-waits).
+    #[allow(clippy::too_many_arguments)]
+    fn gpu_auto_rescue_plan(
+        &self,
+        _slot_table: DeviceBuf,
+        _pinned_addr_table: DeviceBuf,
+        _route: DeviceBuf,
+        _copy_hdr: DeviceBuf,
+        _decode_heat: Option<DeviceBuf>,
+        _telemetry: Option<DeviceBuf>,
+        _rows: usize,
+        _vram_cap: usize,
+        _ring_cap: usize,
+        _pin_thresh: f32,
+        _must_thresh: f32,
+        _row_decay: f32,
+        _stream: Stream,
+    ) -> Result<()> {
+        Err(crate::ArcFallError::Unsupported("gpu_auto_rescue_plan".into()))
+    }
+
+    /// Pure-VRAM-header slab pull (zero `__MEMORY_SCOPE_SYSTEM` GL2 cache flushes!).
+    fn rescue_pull_slabs_vram(
+        &self,
+        expert_pool: DeviceBuf,
+        copy_hdr: DeviceBuf,
+        slab_bytes: usize,
+        stream: Stream,
+    ) -> Result<()> {
+        self.rescue_pull_slabs(expert_pool, copy_hdr, slab_bytes, stream)
+    }
+
+    /// Mega-fused Router Softmax Top-8 + Pure-GPU Auto-Rescue Plan + Grouped MoE Descriptor Builder
+    /// (eliminates 80 tiny sequential kernel launches per verify step, bit-identical!).
+    #[allow(clippy::too_many_arguments)]
+    fn moe_route_rescue_group_256(
+        &self,
+        _router_logits: DeviceBuf,
+        _route: DeviceBuf,
+        _slot_table: DeviceBuf,
+        _pinned_addr_table: DeviceBuf,
+        _copy_hdr: DeviceBuf,
+        _decode_heat: Option<DeviceBuf>,
+        _telemetry: Option<DeviceBuf>,
+        _desc: DeviceBuf,
+        _xscratch: DeviceBuf,
+        _x: DeviceBuf,
+        _hidden: usize,
+        _rows: usize,
+        _norm_topk_prob: bool,
+        _vram_cap: usize,
+        _ring_cap: usize,
+        _pin_thresh: f32,
+        _must_thresh: f32,
+        _row_decay: f32,
+        _stream: Stream,
+    ) -> Result<()> {
+        Err(crate::ArcFallError::Unsupported("moe_route_rescue_group_256".into()))
+    }
+
+    /// Runs grouped WMMA MoE (`w13` + `w2`) using pre-built `desc` (`work/pairs`) and `xscratch` (`x16`).
+    #[allow(clippy::too_many_arguments)]
+    fn moe_rows_grouped_pregrouped(
+        &self,
+        _mid: DeviceBuf,
+        _tmp: DeviceBuf,
+        _xscratch: DeviceBuf,
+        _pool: DeviceBuf,
+        _desc: DeviceBuf,
+        _rows: usize,
+        _mp: MoeDispatchParams,
+        _stream: Stream,
+    ) -> Result<()> {
+        Err(crate::ArcFallError::Unsupported("moe_rows_grouped_pregrouped".into()))
     }
 }

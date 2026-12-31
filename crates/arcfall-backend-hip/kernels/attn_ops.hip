@@ -1,4 +1,4 @@
-// SmallTide RDNA 4 (gfx1201) Router Top-8, sconv (k=4), QK L2-Clip/VNorm,
+// ArcFall RDNA 4 (gfx1201) Router Top-8, sconv (k=4), QK L2-Clip/VNorm,
 // and FP8 KV Cache + 256K FlashDecoding GQA Attention Kernels.
 
 // ---------------------------------------------------------------------------
@@ -7,7 +7,7 @@
 //    Computes logit[e] = dot(x, gate_w[e]) + gate_b[e], selects Top-8,
 //    applies softmax over selected top-8 (or sigmoid/norm) * route_scale.
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_router_topk8_f32(
+extern "C" __global__ void arcfall_router_topk8_f32(
     uint32_t* __restrict__ topk_ids,      // [8]
     float* __restrict__ topk_weights,     // [8]
     const float* __restrict__ x,          // [hidden_size]
@@ -83,7 +83,7 @@ extern "C" __global__ void smalltide_router_topk8_f32(
 //    dyn_taps: optional [n_kv_heads * 4] ([lag=0 (t), lag=1 (t-1), lag=2 (t-2), lag=3 (t-3)])
 //    Grid: (ceil(dim / 256), 1, 1), Block: (256, 1, 1)
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_sconv_k4_decode_f32(
+extern "C" __global__ void arcfall_sconv_k4_decode_f32(
     float* __restrict__ out,            // [dim]
     float* __restrict__ state,          // [3 * dim]: [t-3, t-2, t-1]
     const float* __restrict__ x,        // [dim] current t
@@ -154,7 +154,7 @@ __device__ __forceinline__ uint8_t encode_fp8_e4m3fn(float x) {
 //    k_scales, v_scales: [max_seq, n_kv_heads] float (per-head-token absmax / 448.0)
 //    Grid: (n_kv_heads, 1, 1), Block: (128, 1, 1) -> 1 thread per head_dim element
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_kv_store_fp8_decode(
+extern "C" __global__ void arcfall_kv_store_fp8_decode(
     uint8_t* __restrict__ k_cache,
     float* __restrict__ k_scales,
     uint8_t* __restrict__ v_cache,
@@ -222,7 +222,7 @@ extern "C" __global__ void smalltide_kv_store_fp8_decode(
 //    Grid : (n_kv_heads, num_splits, 1)
 //    Block: (128, 1, 1) -> 4 Wave32 warps
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_flash_decode_fp8_split(
+extern "C" __global__ void arcfall_flash_decode_fp8_split(
     float* __restrict__ partial_out,     // [n_q_heads, num_splits, 128]
     float* __restrict__ partial_m,       // [n_q_heads, num_splits]
     float* __restrict__ partial_l,       // [n_q_heads, num_splits]
@@ -396,7 +396,7 @@ extern "C" __global__ void smalltide_flash_decode_fp8_split(
 // 6. FlashDecoding Reduce Pass (merges `num_splits` + optional attention sink logit)
 //    Grid: (n_q_heads, 1, 1), Block: (32, 1, 1) -> 1 Wave32 warp per Q head!
 // ---------------------------------------------------------------------------
-extern "C" __global__ void smalltide_flash_decode_fp8_reduce(
+extern "C" __global__ void arcfall_flash_decode_fp8_reduce(
     float* __restrict__ out,              // [n_q_heads, 128]
     const float* __restrict__ partial_out,// [n_q_heads, num_splits, 128]
     const float* __restrict__ partial_m,  // [n_q_heads, num_splits]

@@ -49,7 +49,7 @@ impl Stage2IoWorker {
 
         let mut scratch = AlignedBuffer::alloc(max_slab_bytes)?;
         let handle = thread::Builder::new()
-            .name("smalltide-stage2-nvme".into())
+            .name("arcfall-stage2-nvme".into())
             .spawn(move || {
                 // A synchronous read has the GPU waiting for it (a rescue of an expert that is
                 // on the disk only): it goes ahead of every queued background read, so it waits

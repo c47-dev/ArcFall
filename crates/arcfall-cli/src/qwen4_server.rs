@@ -16,7 +16,7 @@ use crate::qwen4_chat::{
 use arcfall_core::ComputeBackend;
 use arcfall_io::tokenizer::Utf8Stream;
 use arcfall_qwen4::{
-    pack_qwen4_model, sample_from_logits_penalized,
+    import_qwen4_gguf, pack_qwen4_model, sample_from_logits_penalized,
     BatchDecodeReq, DensePrecision, Qwen4Engine, Qwen4EngineConfig, Qwen4ImageSpan,
     Qwen4KvSnapshot, Qwen4PrefixCheckpoint, Qwen4RescueMode, Qwen4TidePagerConfig,
     Qwen4VisionTower,
@@ -46,6 +46,29 @@ impl PrefixCheckpointLike for Qwen4PrefixCheckpoint {
 impl KvSnapshotLike for Qwen4KvSnapshot {
     fn host_bytes(&self) -> usize {
         Qwen4KvSnapshot::host_bytes(self)
+    }
+}
+
+pub fn run_qwen4_import_gguf(gguf_path: &Path, out_dir: &Path, base_dir: Option<&Path>, force: bool) {
+    match import_qwen4_gguf(gguf_path, out_dir, base_dir, force) {
+        Ok(stats) => {
+            println!(
+                "Imported Qwen4-35B-A3B GGUF in {:.2}s:\n  model.safetensors: {} tensors ({:.2} GiB, mtp={})\n  experts_nvfp4.stide: {} experts ({:.2} GiB)\n  ple_ngram.bin: {} rows ({:.2} GiB)\nReady to serve with: arcfall start --model \"{}\"",
+                stats.elapsed_secs,
+                stats.dense_tensors,
+                stats.safetensors_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
+                stats.has_mtp,
+                stats.experts_packed,
+                stats.stide_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
+                stats.ple_rows,
+                stats.ple_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
+                out_dir.display(),
+            );
+        }
+        Err(e) => {
+            eprintln!("error: import-gguf failed: {e}");
+            std::process::exit(1);
+        }
     }
 }
 

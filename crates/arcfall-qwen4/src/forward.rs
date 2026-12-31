@@ -301,11 +301,19 @@ pub fn qwen4_forward_rows<B: ComputeBackend>(
     });
     static NO_MAILBOX: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let no_mailbox = *NO_MAILBOX.get_or_init(|| std::env::var_os("ARCFALL_NO_MAILBOX").is_some());
-    // P0 GPU-Autonomous Rescue Mailbox: submits all 40 layers + lm_head in ONE single WDDM batch!
-    let use_mailbox = !pager.all_resident && rows <= 16 && !prof && decode_skip_mode != 1 && !no_mailbox;
+    // Pure-GPU Autonomous Rescue (0 CPU round-trips, 0 spin-wait, 0 GL2 flush!)
+    let use_gpu_auto = !pager.all_resident
+        && rows <= 16
+        && !prof
+        && decode_skip_mode != 1
+        && !watch_this
+        && !no_mailbox
+        && pager.ensure_gpu_auto_init(stream)?;
+    // Fallback P0 CPU-serviced Rescue Mailbox (when ARCFALL_NO_GPU_AUTO_RESCUE=1 or watch_routes).
+    let use_mailbox = !use_gpu_auto && !pager.all_resident && rows <= 16 && !prof && decode_skip_mode != 1 && !no_mailbox;
     if use_mailbox {
         pager.begin_mailbox_pass()?;
-    } else {
+    } else if !use_gpu_auto {
         pager.flush_mailbox_dirty(stream)?;
     }
 
@@ -605,7 +613,32 @@ pub fn qwen4_forward_rows<B: ComputeBackend>(
         let mut overlapped_mapped: Option<Vec<usize>> = None;
         let mut prefill_route_overlapped = false;
         let mut zc_moe: Option<(arcfall_core::DeviceBuf, usize)> = None;
-        if use_mailbox && !decode_skip_d2h {
+        if use_gpu_auto && !decode_skip_d2h {
+            // Pure-GPU Autonomous Rescue: fuse all 4 projections + topk8 + shared_down + GPU rescue plan + pull!
+            matmul_multi_rows(
+                backend,
+                &[
+                    (&lw.shared_gate_proj, sc.x_mixed, sc.shared_g),
+                    (&lw.shared_up_proj, sc.x_mixed, sc.shared_u),
+                    (&lw.shared_expert_gate, sc.x_mixed, sc.shared_gate),
+                    (&lw.router_w, sc.x_mixed, sc.router_logits),
+                ],
+                rows,
+                stream,
+            )?;
+            backend.qwen4_router_softmax_topk8(
+                sc.route,
+                sc.router_logits,
+                cfg.num_experts,
+                rows,
+                16,
+                cfg.norm_topk_prob,
+                stream,
+            )?;
+            lw.shared_down_proj.matmul_swiglu_rows(backend, sc.shared_out, sc.shared_g, sc.shared_u, rows, stream)?;
+            pager.queue_gpu_auto_rescue(layer_idx, sc.route, rows, stream)?;
+            overlapped_mapped = Some(Vec::new());
+        } else if use_mailbox && !decode_skip_d2h {
             lw.router_w.matmul_rows(backend, sc.router_logits, sc.x_mixed, rows, stream)?;
             backend.qwen4_router_softmax_topk8(
                 sc.route,

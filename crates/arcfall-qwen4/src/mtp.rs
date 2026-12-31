@@ -1203,15 +1203,7 @@ impl<B: ComputeBackend> Qwen4MtpDrafter<B> {
 
 impl<B: ComputeBackend> Drop for Qwen4MtpDrafter<B> {
     fn drop(&mut self) {
-        let free_lin = |l: &Qwen4LinearWeight| match *l {
-            Qwen4LinearWeight::Fp8 { w, scales, .. } | Qwen4LinearWeight::Q4 { w, scales, .. } => {
-                let _ = self.backend.free_device(w);
-                let _ = self.backend.free_device(scales);
-            }
-            Qwen4LinearWeight::Bf16 { w, .. } | Qwen4LinearWeight::F32 { w, .. } => {
-                let _ = self.backend.free_device(w);
-            }
-        };
+        let free_lin = |l: &Qwen4LinearWeight| l.free(&*self.backend);
         let free_hc = |hc: &Qwen4HcWeights| {
             let _ = self.backend.free_device(hc.hc_norm);
             free_lin(&hc.down);
