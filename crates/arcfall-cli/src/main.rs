@@ -503,6 +503,8 @@ fn run_generic_serve(args: &[String]) {
     let listener = TcpListener::bind(&addr).unwrap_or_else(|e| fail(&format!("bind {addr}: {e}")));
     eprintln!("[arcfall-generic] Listening on http://{addr} (arch={arch_name})");
 
+    const CORS: &str = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization\r\n";
+
     for stream in listener.incoming().flatten() {
         let mut reader = BufReader::new(stream);
         let mut req_line = String::new();
@@ -520,49 +522,126 @@ fn run_generic_serve(args: &[String]) {
         let mut body_buf = vec![0u8; content_len];
         if content_len > 0 && reader.read_exact(&mut body_buf).is_err() { continue; }
         let mut sock = reader.into_inner();
-        let path = req_line.split_whitespace().nth(1).unwrap_or("/");
+        let mut parts = req_line.split_whitespace();
+        let method = parts.next().unwrap_or("GET");
+        let path = parts.next().unwrap_or("/");
+        if method.eq_ignore_ascii_case("OPTIONS") {
+            let _ = write!(sock, "HTTP/1.1 204 No Content\r\n{CORS}Content-Length: 0\r\nConnection: close\r\n\r\n");
+            let _ = sock.flush();
+            continue;
+        }
         if path == "/health" {
             let b = r#"{"status":"ok"}"#;
-            let _ = write!(sock, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}", b.len(), b);
+            let _ = write!(sock, "HTTP/1.1 200 OK\r\n{CORS}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", b.len(), b);
         } else if path == "/v1/models" {
             let b = json!({"object":"list","data":[{"id":arch_name,"object":"model"}]}).to_string();
-            let _ = write!(sock, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}", b.len(), b);
+            let _ = write!(sock, "HTTP/1.1 200 OK\r\n{CORS}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", b.len(), b);
         } else if path == "/v1/chat/completions" {
             let req: Value = serde_json::from_slice(&body_buf).unwrap_or(json!({}));
             let msgs = req.get("messages").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-            let max_tokens = req.get("max_tokens").and_then(|v| v.as_u64()).unwrap_or(256) as usize;
+            let max_tokens = req
+                .get("max_completion_tokens")
+                .or_else(|| req.get("max_tokens"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(256) as usize;
             let temp = req.get("temperature").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
             let top_p = req.get("top_p").and_then(|v| v.as_f64()).unwrap_or(0.95) as f32;
             let top_k = req.get("top_k").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let is_stream = req.get("stream").and_then(|v| v.as_bool()).unwrap_or(false);
+            let created = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
             let prompt = format_generic_chat(&arch_name, &msgs);
             let ids = tokenizer.encode(&prompt);
             let mut utf8 = Utf8Stream::default();
-            let mut out_text = String::new();
-            let res = {
-                let mut eng = engine.lock().unwrap();
-                eng.generate(&ids, max_tokens, temp, top_p, top_k, 42, &stop_tokens, |tok| {
-                    out_text.push_str(&utf8.push(tokenizer.token_bytes(tok)));
-                })
-            };
-            match res {
-                Ok((_toks, st)) => {
-                    let resp = json!({
-                        "id": "chatcmpl-arcfall",
-                        "object": "chat.completion",
-                        "model": arch_name,
-                        "choices": [{"index": 0, "message": {"role": "assistant", "content": out_text}, "finish_reason": "stop"}],
-                        "usage": {"prompt_tokens": st.prompt_tokens, "completion_tokens": st.generated_tokens, "total_tokens": st.prompt_tokens + st.generated_tokens},
-                        "timings": {"prefill_tps": st.prefill_tps, "decode_tps": st.decode_tps}
-                    }).to_string();
-                    let _ = write!(sock, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}", resp.len(), resp);
+
+            if is_stream {
+                let hdr = format!(
+                    "HTTP/1.1 200 OK\r\n{CORS}Content-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
+                );
+                if sock.write_all(hdr.as_bytes()).is_err() { continue; }
+                let role_chunk = json!({
+                    "id": "chatcmpl-arcfall",
+                    "object": "chat.completion.chunk",
+                    "created": created,
+                    "model": arch_name,
+                    "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]
+                });
+                let mut alive = write!(sock, "data: {}\n\n", role_chunk).is_ok() && sock.flush().is_ok();
+                let res = {
+                    let mut eng = engine.lock().unwrap();
+                    eng.generate(&ids, max_tokens, temp, top_p, top_k, 42, &stop_tokens, |tok| {
+                        let piece = utf8.push(tokenizer.token_bytes(tok));
+                        if alive && !piece.is_empty() {
+                            let chunk = json!({
+                                "id": "chatcmpl-arcfall",
+                                "object": "chat.completion.chunk",
+                                "created": created,
+                                "model": arch_name,
+                                "choices": [{"index": 0, "delta": {"content": piece}, "finish_reason": null}]
+                            });
+                            if write!(sock, "data: {}\n\n", chunk).is_err() || sock.flush().is_err() {
+                                alive = false;
+                            }
+                        }
+                    })
+                };
+                if alive {
+                    match res {
+                        Ok((toks, st)) => {
+                            let hit_stop = toks.last().is_some_and(|t| stop_tokens.contains(t));
+                            let finish_reason = if !hit_stop && st.generated_tokens >= max_tokens { "length" } else { "stop" };
+                            let done = json!({
+                                "id": "chatcmpl-arcfall",
+                                "object": "chat.completion.chunk",
+                                "created": created,
+                                "model": arch_name,
+                                "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}],
+                                "usage": {"prompt_tokens": st.prompt_tokens, "completion_tokens": st.generated_tokens, "total_tokens": st.prompt_tokens + st.generated_tokens},
+                                "timings": {"prefill_tps": st.prefill_tps, "decode_tps": st.decode_tps}
+                            });
+                            let _ = write!(sock, "data: {}\n\ndata: [DONE]\n\n", done);
+                        }
+                        Err(e) => {
+                            let err = json!({"error": {"message": e.to_string(), "type": "server_error"}});
+                            let _ = write!(sock, "data: {}\n\ndata: [DONE]\n\n", err);
+                        }
+                    }
+                    let _ = sock.flush();
                 }
-                Err(e) => {
-                    let resp = json!({"error": e.to_string()}).to_string();
-                    let _ = write!(sock, "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}", resp.len(), resp);
+                let _ = sock.shutdown(std::net::Shutdown::Both);
+            } else {
+                let mut out_text = String::new();
+                let res = {
+                    let mut eng = engine.lock().unwrap();
+                    eng.generate(&ids, max_tokens, temp, top_p, top_k, 42, &stop_tokens, |tok| {
+                        out_text.push_str(&utf8.push(tokenizer.token_bytes(tok)));
+                    })
+                };
+                match res {
+                    Ok((toks, st)) => {
+                        let hit_stop = toks.last().is_some_and(|t| stop_tokens.contains(t));
+                        let finish_reason = if !hit_stop && st.generated_tokens >= max_tokens { "length" } else { "stop" };
+                        let resp = json!({
+                            "id": "chatcmpl-arcfall",
+                            "object": "chat.completion",
+                            "created": created,
+                            "model": arch_name,
+                            "choices": [{"index": 0, "message": {"role": "assistant", "content": out_text}, "finish_reason": finish_reason}],
+                            "usage": {"prompt_tokens": st.prompt_tokens, "completion_tokens": st.generated_tokens, "total_tokens": st.prompt_tokens + st.generated_tokens},
+                            "timings": {"prefill_tps": st.prefill_tps, "decode_tps": st.decode_tps}
+                        }).to_string();
+                        let _ = write!(sock, "HTTP/1.1 200 OK\r\n{CORS}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", resp.len(), resp);
+                    }
+                    Err(e) => {
+                        let resp = json!({"error": e.to_string()}).to_string();
+                        let _ = write!(sock, "HTTP/1.1 500 Internal Server Error\r\n{CORS}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", resp.len(), resp);
+                    }
                 }
             }
         } else {
-            let _ = write!(sock, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+            let _ = write!(sock, "HTTP/1.1 404 Not Found\r\n{CORS}Content-Length: 0\r\nConnection: close\r\n\r\n");
         }
     }
 }

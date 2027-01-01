@@ -17,8 +17,8 @@
 # 2. Run built-in benchmark on a Dense GQA model (e.g. Muse-Glimmer-1.5-30B-NVFP4 + DFlash2)
 .\arcfall.exe start --model <path-to-muse-dir> --bench --bench-prompt-len 10240 --bench-max-tokens 128
 
-# 3. Import a GGUF checkpoint into ArcFall Safetensors + .stide
-.\arcfall.exe import-gguf <model.gguf> <out-dir>
+# 3. Import a Qwen4 MoE GGUF checkpoint into ArcFall Safetensors + .stide
+.\arcfall.exe import-gguf <qwen4-model.gguf> <out-dir>
 
 # 4. Check live server health
 .\arcfall.exe status
@@ -74,7 +74,7 @@ Full v1.1 10K–200K raw JSON: [`benchmarks/results/benchmark_arcfall_v1.1.json`
 - **Native RDNA 4 FP8×FP8 WMMA (`195 TFLOPS`)**: Bank-conflict-free 80-byte-strided LDS prefill GEMMs for FP8, Q3_0 (2-instruction `v_perm_b32` direct-to-FP8), and ModelOpt NVFP4 (4-instruction `v_perm_b32` direct-to-FP8) with shared-input `f32_to_fp8_blk64` reuse.
 - **Pure-GPU Autonomous MoE Rescue**: Eliminates 40× GPU↔CPU mailbox spin-waits per decode step on Qwen4 MoE with zero GL2 cache flushes.
 - **DFlash2 (`block=16`) + Split-K Attention**: Generalized DFlash2 drafter supporting `block=8` (Qwen4) and `block=16` (Muse-Glimmer), Split-K attention up to `rows <= 16`, compact Q3_0 drafter mode for 16 GB cards, and sliding-window prefill commit skip.
-- **GGUF Import**: `arcfall import-gguf` converts GGUF checkpoints into ArcFall Safetensors + `.stide`.
+- **GGUF Import (Qwen4 MoE)**: `arcfall import-gguf` converts Qwen4 MoE GGUF checkpoints into ArcFall Safetensors + `.stide` (Dense GQA models load directly from Safetensors).
 
 ---
 
